@@ -413,7 +413,7 @@ sudo -u tgbutler /opt/tg-butler/.venv/bin/tg-butler --config /opt/tg-butler/conf
 | `uncertain` | 发送过程异常，无法确认 Telegram 是否已接收 |
 | `error` | 命令发出后的处理异常 |
 
-默认 `require_reply: true` 同时核对机器人 ID、消息顺序和回复的命令 ID，防止把别人签到的成功回复算到你头上。如果目标机器人从不使用回复消息，可显式设为 `false`，此时只能根据机器人 ID、时间窗口和关键词判断，准确性取决于群内消息。未配置 `responder_id` 和 `success_pattern` 时只报告已发送；两者必须一起填写。
+默认 `require_reply: true` 同时核对机器人 ID、消息顺序和回复的命令 ID，防止把别人签到的成功回复算到你头上。如果目标机器人发送独立消息，可显式设为 `false`，按机器人 ID、时间窗口和关键词判断。明确回复其他消息的机器人回复仍会被忽略。未配置 `responder_id` 和 `success_pattern` 时只报告已发送；两者必须一起填写。
 
 签到命令在调用发送 API 前持久化占用记录，遇到网络错误也不会自动重发。保留同一任务名称可防止当天重复签到；修改任务名称会被视为新任务。实际发送可能受网络或 Telegram 限流影响，不保证秒级精度。服务器停机期间的任务不补签；运行中的调度延迟超过 60 秒也会跳过签到。
 

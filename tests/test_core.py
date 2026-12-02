@@ -231,6 +231,12 @@ def test_confirmation_and_failure_rules():
     assert match_response(checkin_job(require_reply=False), message(reply=None), 10) == "confirmed"
 
 
+@pytest.mark.parametrize("text", ["成功", "失败"])
+def test_optional_reply_mode_ignores_replies_to_other_commands(text):
+    job = checkin_job(require_reply=False)
+    assert match_response(job, message(reply=20, text=text, message_id=21), 10) is None
+
+
 class FakeClient:
     def __init__(self, fail=False):
         self.handler = None

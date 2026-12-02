@@ -20,7 +20,8 @@ def match_response(job: Checkin, message, command_id: int) -> str | None:
         return None
     if message.id <= command_id:
         return None
-    if job.require_reply and message.reply_to_msg_id != command_id:
+    reply_id = message.reply_to_msg_id
+    if reply_id != command_id and (job.require_reply or reply_id is not None):
         return None
     text = message.raw_text or ""
     if job.failure_pattern and re.search(job.failure_pattern, text):
