@@ -883,9 +883,10 @@ function renderAccounts() {
       remove.addEventListener("click", async () => {
         if (
           (state.config.groups || []).some((x) => x.account_id === account.id) ||
-          (state.config.checkins || []).some((x) => x.account_id === account.id)
+          (state.config.checkins || []).some((x) => x.account_id === account.id) ||
+          state.config.media_download?.account_id === account.id
         ) {
-          toast("请先将该账号的群组和签到任务分配给其他账号。", "error");
+          toast("请先将该账号的群组、签到或媒体下载分配给其他账号。", "error");
           return;
         }
         const ok = await modalConfirm(
@@ -2070,6 +2071,28 @@ async function load({ preserveDirty = false } = {}) {
     queue_size: (config.notifications || {}).queue_size || 500,
   });
 
+  const media = config.media_download || {};
+  const mediaSelect = $("media-account-select");
+  if (mediaSelect) {
+    const accounts = config.accounts || [{ id: "default", name: "默认账号" }];
+    mediaSelect.replaceChildren(
+      ...accounts.map((a) => {
+        const opt = document.createElement("option");
+        opt.value = a.id;
+        opt.textContent = a.name ? `${a.name} (${a.id})` : a.id;
+        return opt;
+      })
+    );
+  }
+  fill("media-download-form", {
+    enabled: Boolean(media.enabled),
+    bot_link_enabled: media.bot_link_enabled !== false,
+    account_id: media.account_id || "default",
+    download_dir: media.download_dir || "downloads",
+    max_concurrent: media.max_concurrent || 2,
+    watch_chat_ids: (media.watch_chat_ids || []).join(", "),
+  });
+
   renderAccounts();
   renderReadiness();
   renderRuns();
@@ -2095,7 +2118,7 @@ async function saveConfig(change, { clearDirtyPage = null } = {}) {
 
 /* ---------- Wire Static Switches & Controls ---------- */
 for (const input of document.querySelectorAll(
-  '#summary-form input[type="checkbox"], #ai-form input[type="checkbox"], #backup-schedule-form input[type="checkbox"]'
+  '#summary-form input[type="checkbox"], #ai-form input[type="checkbox"], #backup-schedule-form input[type="checkbox"], #media-download-form input[type="checkbox"]'
 )) {
   addStateToggle(input);
 }
@@ -2509,6 +2532,28 @@ bindForm("system-form", (data) =>
     config.notifications = {
       ...config.notifications,
       queue_size: integer(data.queue_size, "队列容量"),
+    };
+  })
+);
+
+bindForm("media-download-form", (data, form) =>
+  saveConfig((config) => {
+    const chatIds = String(data.watch_chat_ids || "")
+      .replaceAll("，", ",")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => integer(s, "监听频道/群组 ID"));
+    const downloadDir = String(data.download_dir || "").trim();
+    if (!downloadDir) throw Error("请填写视频保存目录");
+    config.media_download = {
+      ...config.media_download,
+      enabled: form.elements.enabled.checked,
+      bot_link_enabled: form.elements.bot_link_enabled.checked,
+      account_id: data.account_id || "default",
+      download_dir: downloadDir,
+      watch_chat_ids: [...new Set(chatIds)],
+      max_concurrent: integer(data.max_concurrent, "最大并发下载数"),
     };
   })
 );

@@ -774,6 +774,47 @@
             <p class="hint">要复制来源群内的原消息（含图片/文件），请将自定义机器人拉入目标群组并赋予读取消息权限。旧版 <code>TG_BOT_TOKEN</code> 会自动作为两个角色的回退。</p>
           </article>
 
+          <article class="card settings-media span-2">
+            <div class="panel-heading">
+              <div>
+                <h2>媒体下载（先看后存）</h2>
+                <p class="muted">将转发到指定私人频道/群组的视频，或私聊机器人发送的 <code>t.me</code> 消息链接自动下载到服务器本地目录（支持保留或转存 Google Drive）。</p>
+              </div>
+            </div>
+            <form id="media-download-form" class="form-stack">
+              <div class="form-grid">
+                <label class="check">
+                  <span>启用视频自动下载</span>
+                  <input name="enabled" type="checkbox">
+                </label>
+                <label class="check">
+                  <span>允许私聊机器人发链接下载</span>
+                  <input name="bot_link_enabled" type="checkbox">
+                </label>
+                <label>负责下载的账号
+                  <select name="account_id" id="media-account-select"></select>
+                  <small>链接无权访问时会自动尝试其他已连接账号。</small>
+                </label>
+                <label>最大并发下载数
+                  <input name="max_concurrent" type="number" min="1" max="5" required>
+                  <small>推荐 1–3，避免触发 Telegram 限流。</small>
+                </label>
+                <label class="span-2">视频保存目录
+                  <input name="download_dir" placeholder="/Aurora/TG-Inbox" required>
+                  <small>支持绝对路径（如 <code>/Aurora/TG-Inbox</code>）或相对数据目录；注意 systemd 服务需允许写入该路径。</small>
+                </label>
+                <label class="span-2">监听转发的私人频道 / 群组 ID（可选）
+                  <input name="watch_chat_ids" list="cached-dialogs-list" placeholder="-1001234567890, -1009876543210">
+                  <small>多个 ID 用英文逗号分隔；自己转发视频到这些频道/群组时会自动下载。</small>
+                </label>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn-primary">保存媒体下载设置</button>
+              </div>
+            </form>
+            <p class="hint">也可在「关注-日报机器人」私聊发送 <code>/dl https://t.me/...</code> 或直接发送一条或多条消息链接触发下载（包括禁止转发的频道）。</p>
+          </article>
+
           <article class="card backup-schedule">
             <div class="panel-heading">
               <div>
@@ -834,7 +875,7 @@
               <input id="backup-file" type="file" accept=".gz,.tgz,.tar.gz,application/gzip" hidden>
               <button type="button" id="backup-prune" class="btn-ghost">清理过期备份</button>
             </div>
-            <p class="hint">导出文件包含敏感凭据与账号会话，请妥善保管。服务器默认仅保留最近 7 天（最多 7 份）的备份以节省磁盘空间；导入支持 20 MB 以内的 <code>.tar.gz</code> 备份，导入前会自动备份当前数据并保留管理员账号与访问设置。</p>
+            <p class="hint">导出文件包含敏感凭据与账号会话，请妥善保管。服务器默认仅保留最近 7 天（最多 7 份）的备份以节省磁盘空间；导入支持 100 MB 以内的 <code>.tar.gz</code> 备份，导入前会自动备份当前数据并保留管理员账号与访问设置。</p>
             <h3 class="sub-heading">最近备份</h3>
             <div id="backup-list" class="backup-list"></div>
           </article>

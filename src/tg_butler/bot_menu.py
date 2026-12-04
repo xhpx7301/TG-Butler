@@ -6,12 +6,14 @@ import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from pathlib import Path
 
 import httpx
 import yaml
 
 from tg_butler.config import Settings, load_settings, time_parts
+from tg_butler.media_download import extract_telegram_links
 from tg_butler.menu import save_settings
 
 log = logging.getLogger(__name__)
@@ -60,6 +62,7 @@ class TelegramMenu:
         config: Path,
         *,
         on_changed: Callable[[], Awaitable[None]] | None = None,
+        on_media_link: Callable[[list[str]], Awaitable[None]] | None = None,
     ):
         self.base_url = f"https://api.telegram.org/bot{token}"
         self.admin_chat_id = int(admin_chat_id)
@@ -69,6 +72,8 @@ class TelegramMenu:
         self.mode = "main"
         self.pending: str | None = None
         self.on_changed = on_changed
+        self.on_media_link = on_media_link
+        self._bg_tasks: set[asyncio.Task] = set()
         self._stopped = False
 
     async def _call(self, method: str, payload: dict) -> dict:
@@ -111,13 +116,21 @@ class TelegramMenu:
 
     async def _status(self) -> None:
         settings = load_settings(self.config)
+        media = settings.media_download
         await self.send(
             "📊 TG-Butler 运行状态\n"
             "任务服务：运行中\n"
             f"监控群组：{len(settings.groups)} 个\n"
             f"签到任务：{len(settings.checkins)} 个\n"
             f"日报：{'开启' if settings.summary.enabled else '关闭'}，每天 {settings.summary.at}\n"
-            f"时区：{settings.timezone}\n"
+            f"视频下载：{'开启' if media.enabled else '关闭'}"
+            + (
+                f"（监听 {len(media.watch_chat_ids)} 个聊天 · "
+                f"链接{'开' if media.bot_link_enabled else '关'}）"
+                if media.enabled
+                else ""
+            )
+            + f"\n时区：{settings.timezone}\n"
             f"消息留存：{settings.retention_days} 天",
             keyboard=MAIN_KEYBOARD,
         )
@@ -194,6 +207,7 @@ class TelegramMenu:
             "菜单只接受管理员接收用户的私聊消息。\n"
             "/menu  显示主菜单\n"
             "/status  查看运行状态\n"
+            "/dl <t.me链接>  下载指定消息视频（也可直接发送链接）\n"
             "/group 群组ID 字段 值  修改群组\n"
             "/checkin 任务名称 字段 值  修改签到参数\n"
             "/summary_at HH:MM  修改日报时间\n"
@@ -352,8 +366,41 @@ class TelegramMenu:
             await self._change_summary_toggle(text)
         elif text.startswith("/summary_at "):
             await self._change_summary_command(text)
+        elif text == "/dl" or text.startswith("/dl "):
+            await self._handle_dl(text)
+        elif not text.startswith("/") and extract_telegram_links(text):
+            await self._handle_dl(text)
         else:
             await self.send("无法识别该选项，请发送 /menu 返回主菜单。", keyboard=MAIN_KEYBOARD)
+
+    async def _run_media_links(self, links: list[str]) -> None:
+        try:
+            if self.on_media_link is not None:
+                await self.on_media_link(links)
+        except Exception:
+            log.exception("Background media link download failed")
+
+    async def _handle_dl(self, text: str) -> None:
+        if self.on_media_link is None:
+            await self.send(
+                "⚠️ 媒体下载或链接触发尚未启用。\n请在网页「设置与缓存 → 媒体下载」中开启后再试。",
+                keyboard=MAIN_KEYBOARD,
+            )
+            return
+        links = extract_telegram_links(text)
+        if not links:
+            await self.send(
+                "请发送有效的 Telegram 消息链接，例如：\n/dl https://t.me/c/123456/78",
+                keyboard=MAIN_KEYBOARD,
+            )
+            return
+        await self.send(
+            f"⏳ 已将 {len(links)} 条链接加入后台下载队列，完成后会通知你。",
+            keyboard=MAIN_KEYBOARD,
+        )
+        task = asyncio.create_task(self._run_media_links(links))
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
 
     async def handle_callback(self, callback: dict) -> None:
         callback_id = str(callback.get("id", ""))
@@ -411,6 +458,7 @@ class TelegramMenu:
                     "commands": [
                         {"command": "menu", "description": "显示 TG-Butler 主菜单"},
                         {"command": "status", "description": "查看运行状态"},
+                        {"command": "dl", "description": "下载 Telegram 消息链接视频"},
                         {"command": "help", "description": "查看菜单帮助"},
                     ]
                 },
@@ -448,6 +496,11 @@ class TelegramMenu:
 
     async def close(self) -> None:
         self._stopped = True
+        for task in list(self._bg_tasks):
+            task.cancel()
+        for task in list(self._bg_tasks):
+            with suppress(asyncio.CancelledError):
+                await task
         await self.http.aclose()
 
 

@@ -25,6 +25,7 @@ from tg_butler.config import (
     Settings,
     time_parts,
 )
+from tg_butler.media_download import MediaDownloader
 from tg_butler.notify import Notifier
 from tg_butler.store import Store
 from tg_butler.summary import message_link, send_daily
@@ -145,12 +146,25 @@ async def run(
     active_account_ids = {group.account_id for group in settings.groups if group.enabled} | {
         job.account_id for job in settings.checkins if job.enabled
     }
+    if settings.media_download.enabled:
+        active_account_ids.add(settings.media_download.account_id)
     active_account_ids.add("default")
     clients = {
         account.id: make_client(settings, credentials, account.id)
         for account in settings.accounts
         if account.id in active_account_ids
     }
+    downloader = (
+        MediaDownloader(
+            clients,
+            settings.media_download.account_id,
+            settings.media_download.download_dir,
+            monitor_notifier,
+            max_concurrent=settings.media_download.max_concurrent,
+        )
+        if settings.media_download.enabled
+        else None
+    )
     scheduler = AsyncIOScheduler(timezone=settings.timezone)
     zone = ZoneInfo(settings.timezone)
     groups_by_account = {
@@ -275,12 +289,36 @@ async def run(
                 client.add_event_handler(
                     handle, events.NewMessage(chats=[group.id], incoming=True)
                 )
+            if (
+                downloader is not None
+                and account_id == settings.media_download.account_id
+                and settings.media_download.watch_chat_ids
+            ):
+                watch_ids = [
+                    cid for cid in settings.media_download.watch_chat_ids if cid in available
+                ]
+                missing_watch = set(settings.media_download.watch_chat_ids) - available
+                if missing_watch:
+                    log.warning(
+                        "Media watch chats not in account %s dialogs: %s",
+                        account_id,
+                        sorted(missing_watch),
+                    )
+                if watch_ids:
+                    client.add_event_handler(
+                        downloader.handle_watch_message, events.NewMessage(chats=watch_ids)
+                    )
         workers = [asyncio.create_task(item.worker()) for item in notifiers]
         menu = TelegramMenu(
             monitor_credentials.bot_token.get_secret_value(),
             monitor_credentials.notify_chat_id,
             config_path or settings.data_dir.parent / "config.yaml",
             on_changed=restart_after_menu_change,
+            on_media_link=(
+                downloader.handle_links
+                if downloader is not None and settings.media_download.bot_link_enabled
+                else None
+            ),
         )
         menu_task = asyncio.create_task(menu.run())
         if settings.summary.enabled:

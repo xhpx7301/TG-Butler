@@ -20,7 +20,7 @@ from dotenv import dotenv_values
 
 from tg_butler.config import Settings, load_settings
 
-BACKUP_LIMIT = 20 * 1024 * 1024
+BACKUP_LIMIT = 100 * 1024 * 1024
 BACKUP_RETENTION = 7
 BACKUP_RETENTION_DAYS = 7
 ALLOWED_FILES = {
@@ -216,7 +216,7 @@ def _read_archive(upload: Path) -> dict[str, bytes]:
                     raise ValueError("备份包内存在重复文件")
                 total += member.size
                 if total > BACKUP_LIMIT:
-                    raise ValueError("备份内容超过 20 MB 限制")
+                    raise ValueError("备份内容超过 100 MB 限制")
                 stream = archive.extractfile(member)
                 if stream is None:
                     raise ValueError("备份包读取失败")

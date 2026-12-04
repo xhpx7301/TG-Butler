@@ -108,6 +108,22 @@ class Notifications(StrictModel):
     queue_size: int = Field(default=500, ge=1, le=10000)
 
 
+class MediaDownload(StrictModel):
+    enabled: bool = False
+    account_id: str = "default"
+    download_dir: Path = Path("downloads")
+    watch_chat_ids: list[int] = Field(default_factory=list)
+    bot_link_enabled: bool = True
+    max_concurrent: int = Field(default=2, ge=1, le=5)
+
+    @model_validator(mode="after")
+    def validate_media_download(self) -> MediaDownload:
+        if not str(self.download_dir).strip():
+            raise ValueError("Media download directory must not be empty")
+        self.watch_chat_ids = list(dict.fromkeys(self.watch_chat_ids))
+        return self
+
+
 class TelegramAccount(StrictModel):
     id: str = Field(default="default", pattern=r"^[a-z][a-z0-9_-]{0,39}$")
     name: str = Field(default="默认账号", min_length=1, max_length=64)
@@ -119,6 +135,7 @@ class Settings(StrictModel):
     retention_days: int = Field(default=30, ge=1, le=3650)
     notifications: Notifications = Field(default_factory=Notifications)
     summary: Summary = Field(default_factory=Summary)
+    media_download: MediaDownload = Field(default_factory=MediaDownload)
     groups: list[Group] = Field(default_factory=list)
     checkins: list[Checkin] = Field(default_factory=list)
     accounts: list[TelegramAccount] = Field(default_factory=lambda: [TelegramAccount()])
@@ -139,6 +156,8 @@ class Settings(StrictModel):
             raise ValueError("Every group must reference a configured Telegram account")
         if any(job.account_id not in account_ids for job in self.checkins):
             raise ValueError("Every check-in must reference a configured Telegram account")
+        if self.media_download.account_id not in account_ids:
+            raise ValueError("Media download must reference a configured Telegram account")
         return self
 
 
@@ -220,6 +239,8 @@ def load_settings(path: Path) -> Settings:
         settings = Settings.model_validate(yaml.safe_load(handle) or {})
     if not settings.data_dir.is_absolute():
         settings.data_dir = path.parent / settings.data_dir
+    if not settings.media_download.download_dir.is_absolute():
+        settings.media_download.download_dir = path.parent / settings.media_download.download_dir
     return settings
 
 
