@@ -23,6 +23,7 @@ const VALID_PAGES = new Set([
   "groups",
   "checkins",
   "summary",
+  "media",
   "settings",
 ]);
 
@@ -33,6 +34,7 @@ const PAGE_TITLES = {
   groups: "监控群组",
   checkins: "定时签到",
   summary: "日报与 AI",
+  media: "媒体与 Emby",
   settings: "设置与缓存",
 };
 
@@ -43,6 +45,7 @@ const PAGE_SUMMARIES = {
   groups: "配置监控群组、关注用户与双机器人筛选分流规则。",
   checkins: "管理每日定时签到命令、时间窗口与回复确认正则。",
   summary: "配置每日群聊摘要、AI 模型缓存与测试发送。",
+  media: "管理 TG 视频自动下载、专属媒体机器人与 Emby 先看后存目录。",
   settings: "集中管理运行参数、管理员账户、通知机器人、备份与缓存。",
 };
 
@@ -706,6 +709,9 @@ document.addEventListener("keydown", (event) => {
     } else if (currentPage === "summary") {
       event.preventDefault();
       $("summary-form").requestSubmit();
+    } else if (currentPage === "media") {
+      event.preventDefault();
+      $("media-download-form").requestSubmit();
     }
   }
 });
@@ -2078,6 +2084,8 @@ async function load({ preserveDirty = false } = {}) {
   });
 
   const media = config.media_download || {};
+  const navMediaCount = $("nav-count-media");
+  if (navMediaCount) navMediaCount.textContent = media.enabled ? "开" : "关";
   const mediaSelect = $("media-account-select");
   if (mediaSelect) {
     const accounts = config.accounts || [{ id: "default", name: "默认账号" }];

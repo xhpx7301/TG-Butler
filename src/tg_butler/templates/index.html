@@ -126,6 +126,11 @@
             <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
             <span>日报与 AI</span>
           </button>
+          <button type="button" data-page="media" class="nav-item">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m10 9 5 3-5 3V9z"/></svg>
+            <span>媒体与 Emby</span>
+            <span class="nav-count" id="nav-count-media">关</span>
+          </button>
         </div>
 
         <div class="nav-group">
@@ -655,6 +660,94 @@
           </article>
         </section>
 
+        <!-- MEDIA & EMBY -->
+        <section data-section="media" class="page-section two-col" hidden>
+          <article class="card settings-media span-2">
+            <div class="panel-heading">
+              <div>
+                <h2>视频下载与 Emby 暂存（先看后存）</h2>
+                <p class="muted">将喜欢的 TG 视频自动下载到 Emby 临时媒体库目录，支持先在 Emby 预览，再决定删除、本地保留或归档至 Google Drive。</p>
+              </div>
+            </div>
+            <form id="media-download-form" class="form-stack">
+              <div class="form-grid">
+                <label class="check">
+                  <span>启用视频自动下载</span>
+                  <input name="enabled" type="checkbox">
+                </label>
+                <label class="check">
+                  <span>允许机器人接收链接 / 转发下载</span>
+                  <input name="bot_link_enabled" type="checkbox">
+                </label>
+                <label>负责下载的账号
+                  <select name="account_id" id="media-account-select"></select>
+                  <small>链接无权访问时会自动尝试其他已连接账号。</small>
+                </label>
+                <label>最大并发下载数
+                  <input name="max_concurrent" type="number" min="1" max="5" required>
+                  <small>推荐 1–3，避免触发 Telegram 限流。</small>
+                </label>
+                <label class="span-2">视频保存目录（Emby 临时库路径）
+                  <input name="download_dir" placeholder="/Aurora/TG-Inbox" required>
+                  <small>支持绝对路径（如 <code>/Aurora/TG-Inbox</code>）或相对数据目录；systemd 服务需允许写入该路径。</small>
+                </label>
+                <label class="span-2">监听转发的私人频道 / 群组 ID（可选）
+                  <input name="watch_chat_ids" list="cached-dialogs-list" placeholder="-1001234567890, -1009876543210">
+                  <small>多个 ID 用英文逗号分隔；把喜欢的视频转发到这些频道/群组时会自动下载。也可在媒体机器人内发送 <code>/watch add &lt;ID&gt;</code>。</small>
+                </label>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn-primary">保存媒体与 Emby 设置</button>
+              </div>
+            </form>
+          </article>
+
+          <article class="card settings-media-bot span-2">
+            <div class="panel-heading">
+              <div>
+                <h2>专属媒体下载机器人（可选）</h2>
+                <p class="muted">独立接收你的 <code>t.me</code> 消息链接（含禁止转发频道与相册）或频道视频转发，并单独发送下载结果通知，不打扰关注-日报机器人。</p>
+              </div>
+            </div>
+            <form id="media-notification-form" class="form-stack">
+              <div class="form-grid">
+                <label>Bot Token
+                  <div class="password-field">
+                    <input name="TG_MEDIA_BOT_TOKEN" type="password" autocomplete="new-password">
+                    <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
+                  </div>
+                  <small>在 @BotFather 新建专属机器人后填入，留空保留已保存 Token。</small>
+                </label>
+                <label>管理员用户 ID
+                  <input name="TG_MEDIA_NOTIFY_CHAT_ID" inputmode="numeric" placeholder="你的数字用户 ID">
+                  <small>仅接受该用户向媒体机器人发出的链接、转发与控制命令。</small>
+                </label>
+                <label class="check span-2">
+                  <span>停用并清除专属媒体机器人</span>
+                  <input name="clear_media" type="checkbox">
+                </label>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn-primary">保存专属机器人</button>
+                <button type="button" id="media-notify-test" class="btn-secondary">发送测试通知</button>
+              </div>
+            </form>
+            <p class="hint">使用前请先向新机器人发送一次 <code>/start</code>。未配置专属机器人时，链接触发与下载通知会自动回退到「关注-日报机器人」。</p>
+          </article>
+
+          <article class="card span-2">
+            <div class="panel-heading">
+              <div>
+                <h2>先看后存工作流说明</h2>
+                <p class="muted">配合 Emby、FileBrowser 与 Google Drive 使用，零本地电脑占用。</p>
+              </div>
+            </div>
+            <p class="hint">1. <strong>触发下载</strong>：向专属媒体机器人发送 <code>t.me/...</code> 链接、发送 <code>/dl 链接</code>、直接把频道视频帖子转发给机器人，或把视频转发到上面填写的私人收藏频道，视频会自动原子写入保存目录。</p>
+            <p class="hint">2. <strong>Emby 先看</strong>：Emby 临时媒体库直接扫描保存目录（如 <code>/Aurora/TG-Inbox</code>），下载完成即可在线观看。</p>
+            <p class="hint">3. <strong>筛选去留</strong>：不留的直接在 FileBrowser 删掉；想永久存入 Google Drive 5T 的拖进 <code>_to_gdrive</code> 后执行归档脚本（<code>tg-archive-to-drive.sh</code>），即可转存并在 Emby 云盘库观看。</p>
+          </article>
+        </section>
+
         <!-- SETTINGS -->
         <section data-section="settings" class="page-section two-col" hidden>
           <article class="card settings-runtime">
@@ -771,73 +864,8 @@
                 </div>
               </form>
 
-              <form id="media-notification-form" class="sub-card form-stack span-2">
-                <h3>专属媒体下载机器人（可选）</h3>
-                <div class="form-grid">
-                  <label>Bot Token
-                    <div class="password-field">
-                      <input name="TG_MEDIA_BOT_TOKEN" type="password" autocomplete="new-password">
-                      <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
-                    </div>
-                    <small>在 @BotFather 新建专属机器人后填入，留空保留已保存 Token。</small>
-                  </label>
-                  <label>管理员用户 ID
-                    <input name="TG_MEDIA_NOTIFY_CHAT_ID" inputmode="numeric" placeholder="你的数字用户 ID">
-                    <small>仅接受该用户向媒体机器人发出的链接、转发与控制命令。</small>
-                  </label>
-                  <label class="check span-2">
-                    <span>停用并清除专属媒体机器人</span>
-                    <input name="clear_media" type="checkbox">
-                  </label>
-                </div>
-                <div class="form-actions">
-                  <button type="submit" class="btn-primary btn-sm">保存配置</button>
-                  <button type="button" id="media-notify-test" class="btn-secondary btn-sm">发送测试</button>
-                </div>
-              </form>
             </div>
-            <p class="hint">要复制来源群内的原消息（含图片/文件），请将自定义机器人拉入目标群组并赋予读取消息权限。配置「专属媒体下载机器人」后，链接下载与下载通知将由该机器人独立承接；未配置时自动回退到关注-日报机器人。</p>
-          </article>
-
-          <article class="card settings-media span-2">
-            <div class="panel-heading">
-              <div>
-                <h2>媒体下载（先看后存）</h2>
-                <p class="muted">将转发到指定私人频道/群组的视频，或私聊机器人发送的 <code>t.me</code> 消息链接自动下载到服务器本地目录（支持保留或转存 Google Drive）。</p>
-              </div>
-            </div>
-            <form id="media-download-form" class="form-stack">
-              <div class="form-grid">
-                <label class="check">
-                  <span>启用视频自动下载</span>
-                  <input name="enabled" type="checkbox">
-                </label>
-                <label class="check">
-                  <span>允许私聊机器人发链接下载</span>
-                  <input name="bot_link_enabled" type="checkbox">
-                </label>
-                <label>负责下载的账号
-                  <select name="account_id" id="media-account-select"></select>
-                  <small>链接无权访问时会自动尝试其他已连接账号。</small>
-                </label>
-                <label>最大并发下载数
-                  <input name="max_concurrent" type="number" min="1" max="5" required>
-                  <small>推荐 1–3，避免触发 Telegram 限流。</small>
-                </label>
-                <label class="span-2">视频保存目录
-                  <input name="download_dir" placeholder="/Aurora/TG-Inbox" required>
-                  <small>支持绝对路径（如 <code>/Aurora/TG-Inbox</code>）或相对数据目录；注意 systemd 服务需允许写入该路径。</small>
-                </label>
-                <label class="span-2">监听转发的私人频道 / 群组 ID（可选）
-                  <input name="watch_chat_ids" list="cached-dialogs-list" placeholder="-1001234567890, -1009876543210">
-                  <small>多个 ID 用英文逗号分隔；自己转发视频到这些频道/群组时会自动下载。</small>
-                </label>
-              </div>
-              <div class="form-actions">
-                <button type="submit" class="btn-primary">保存媒体下载设置</button>
-              </div>
-            </form>
-            <p class="hint">配置「专属媒体下载机器人」后，请直接向该机器人发送 <code>t.me</code> 消息链接或转发频道视频帖子；未配置专属机器人时，可向「关注-日报机器人」发送链接触发。</p>
+            <p class="hint">要复制来源群内的原消息（含图片/文件），请将自定义机器人拉入目标群组并赋予读取消息权限。旧版 <code>TG_BOT_TOKEN</code> 会自动作为两个角色的回退；媒体下载专属机器人请在左侧「媒体与 Emby」页配置。</p>
           </article>
 
           <article class="card backup-schedule">
