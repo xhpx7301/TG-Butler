@@ -2036,11 +2036,17 @@ async function load({ preserveDirty = false } = {}) {
       state.credentials.TG_REPORT_NOTIFY_CHAT_ID || state.credentials.TG_NOTIFY_CHAT_ID || "",
     TG_REPORT_BOT_TOKEN: "",
   });
+  fill("media-notification-form", {
+    TG_MEDIA_NOTIFY_CHAT_ID: state.credentials.TG_MEDIA_NOTIFY_CHAT_ID || "",
+    TG_MEDIA_BOT_TOKEN: "",
+    clear_media: false,
+  });
 
   for (const [formId, key] of [
     ["application-form", "TG_API_HASH"],
     ["monitor-notification-form", "TG_MONITOR_BOT_TOKEN"],
     ["report-notification-form", "TG_REPORT_BOT_TOKEN"],
+    ["media-notification-form", "TG_MEDIA_BOT_TOKEN"],
     ["ai-form", "SUMMARY_API_KEY"],
   ]) {
     $(formId).elements.namedItem(key).placeholder = state.configured[key]
@@ -2118,7 +2124,7 @@ async function saveConfig(change, { clearDirtyPage = null } = {}) {
 
 /* ---------- Wire Static Switches & Controls ---------- */
 for (const input of document.querySelectorAll(
-  '#summary-form input[type="checkbox"], #ai-form input[type="checkbox"], #backup-schedule-form input[type="checkbox"], #media-download-form input[type="checkbox"]'
+  '#summary-form input[type="checkbox"], #ai-form input[type="checkbox"], #media-notification-form input[type="checkbox"], #backup-schedule-form input[type="checkbox"], #media-download-form input[type="checkbox"]'
 )) {
   addStateToggle(input);
 }
@@ -2176,16 +2182,21 @@ for (const [id, section] of [
   ["application-form", "application"],
   ["monitor-notification-form", "monitor"],
   ["report-notification-form", "report"],
+  ["media-notification-form", "media"],
   ["ai-form", "ai"],
 ]) {
   bindForm(id, async (data, form) => {
     if (section === "ai") data.clear_key = form.elements.clear_key.checked;
+    if (section === "media") data.clear_media = form.elements.clear_media.checked;
     const result = await api("credentials/" + section, data);
     form.querySelectorAll("input[type=password]").forEach((input) => (input.value = ""));
     if (section === "ai") {
       form.elements.clear_key.checked = false;
       syncStateToggle(form.elements.clear_key);
       aiModelsMem.clear();
+    } else if (section === "media") {
+      form.elements.clear_media.checked = false;
+      syncStateToggle(form.elements.clear_media);
     }
     await load({ preserveDirty: true });
     toast(result.message, "success");
@@ -2292,6 +2303,9 @@ bindButton("monitor-notify-test", async () =>
 );
 bindButton("report-notify-test", async () =>
   toast((await api("notify-test", { role: "report" })).message, "success")
+);
+bindButton("media-notify-test", async () =>
+  toast((await api("notify-test", { role: "media" })).message, "success")
 );
 bindButton("fetch-models", () => loadAiModels(false));
 bindButton("refresh-models", () => loadAiModels(true));

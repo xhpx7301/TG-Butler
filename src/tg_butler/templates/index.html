@@ -770,8 +770,33 @@
                   <button type="button" id="report-notify-test" class="btn-secondary btn-sm">发送测试</button>
                 </div>
               </form>
+
+              <form id="media-notification-form" class="sub-card form-stack span-2">
+                <h3>专属媒体下载机器人（可选）</h3>
+                <div class="form-grid">
+                  <label>Bot Token
+                    <div class="password-field">
+                      <input name="TG_MEDIA_BOT_TOKEN" type="password" autocomplete="new-password">
+                      <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
+                    </div>
+                    <small>在 @BotFather 新建专属机器人后填入，留空保留已保存 Token。</small>
+                  </label>
+                  <label>管理员用户 ID
+                    <input name="TG_MEDIA_NOTIFY_CHAT_ID" inputmode="numeric" placeholder="你的数字用户 ID">
+                    <small>仅接受该用户向媒体机器人发出的链接、转发与控制命令。</small>
+                  </label>
+                  <label class="check span-2">
+                    <span>停用并清除专属媒体机器人</span>
+                    <input name="clear_media" type="checkbox">
+                  </label>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn-primary btn-sm">保存配置</button>
+                  <button type="button" id="media-notify-test" class="btn-secondary btn-sm">发送测试</button>
+                </div>
+              </form>
             </div>
-            <p class="hint">要复制来源群内的原消息（含图片/文件），请将自定义机器人拉入目标群组并赋予读取消息权限。旧版 <code>TG_BOT_TOKEN</code> 会自动作为两个角色的回退。</p>
+            <p class="hint">要复制来源群内的原消息（含图片/文件），请将自定义机器人拉入目标群组并赋予读取消息权限。配置「专属媒体下载机器人」后，链接下载与下载通知将由该机器人独立承接；未配置时自动回退到关注-日报机器人。</p>
           </article>
 
           <article class="card settings-media span-2">
@@ -812,7 +837,7 @@
                 <button type="submit" class="btn-primary">保存媒体下载设置</button>
               </div>
             </form>
-            <p class="hint">也可在「关注-日报机器人」私聊发送 <code>/dl https://t.me/...</code> 或直接发送一条或多条消息链接触发下载（包括禁止转发的频道）。</p>
+            <p class="hint">配置「专属媒体下载机器人」后，请直接向该机器人发送 <code>t.me</code> 消息链接或转发频道视频帖子；未配置专属机器人时，可向「关注-日报机器人」发送链接触发。</p>
           </article>
 
           <article class="card backup-schedule">

@@ -192,6 +192,8 @@ class Credentials(ApplicationCredentials):
     monitor_notify_chat_id: int | None = None
     report_bot_token: SecretStr = SecretStr("")
     report_notify_chat_id: int | None = None
+    media_bot_token: SecretStr = SecretStr("")
+    media_notify_chat_id: int | None = None
     summary_api_key: SecretStr = SecretStr("")
 
     @model_validator(mode="after")
@@ -199,6 +201,7 @@ class Credentials(ApplicationCredentials):
         for token, chat_id, role in (
             (self.monitor_bot_token, self.monitor_notify_chat_id, "monitor"),
             (self.report_bot_token, self.report_notify_chat_id, "report"),
+            (self.media_bot_token, self.media_notify_chat_id, "media"),
         ):
             if token.get_secret_value() == "replace_with_bot_token":
                 raise ValueError("请填写 BotFather 提供的真实 Bot Token")
@@ -232,6 +235,14 @@ class Credentials(ApplicationCredentials):
             bot_token=self.bot_token.get_secret_value(), notify_chat_id=self.notify_chat_id
         )
 
+    def media_notification(self) -> NotificationCredentials | None:
+        token = self.media_bot_token.get_secret_value()
+        if token and self.media_notify_chat_id is not None:
+            return NotificationCredentials(
+                bot_token=token, notify_chat_id=self.media_notify_chat_id
+            )
+        return None
+
 
 def load_settings(path: Path) -> Settings:
     path = path.resolve()
@@ -255,6 +266,8 @@ def load_credentials(config_path: Path) -> Credentials:
         monitor_notify_chat_id=os.environ.get("TG_MONITOR_NOTIFY_CHAT_ID") or None,
         report_bot_token=os.environ.get("TG_REPORT_BOT_TOKEN", ""),
         report_notify_chat_id=os.environ.get("TG_REPORT_NOTIFY_CHAT_ID") or None,
+        media_bot_token=os.environ.get("TG_MEDIA_BOT_TOKEN", ""),
+        media_notify_chat_id=os.environ.get("TG_MEDIA_NOTIFY_CHAT_ID") or None,
         summary_api_key=os.environ.get("SUMMARY_API_KEY", ""),
     )
 

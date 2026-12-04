@@ -82,7 +82,7 @@ def save_credentials(
     if not locked:
         with configuration_lock(path):
             return save_credentials(path, values, section, locked=True)
-    if section not in {"all", "application", "notification", "monitor", "report", "ai"}:
+    if section not in {"all", "application", "notification", "monitor", "report", "media", "ai"}:
         raise ValueError("Unknown credential section")
     if section == "application":
         ApplicationCredentials(
@@ -103,6 +103,11 @@ def save_credentials(
                 "",
             ),
         )
+    elif section == "media":
+        token = values.get("TG_MEDIA_BOT_TOKEN", "")
+        chat_id = values.get("TG_MEDIA_NOTIFY_CHAT_ID", "")
+        if token or chat_id:
+            NotificationCredentials(bot_token=token, notify_chat_id=chat_id)
     elif section == "all":
         Credentials(
             api_id=values.get("TG_API_ID", ""),

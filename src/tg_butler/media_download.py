@@ -212,6 +212,11 @@ class MediaDownloader:
         self._semaphore = asyncio.Semaphore(max_concurrent)
         self._active_keys: set[tuple[int, int]] = set()
 
+    @property
+    def active_count(self) -> int:
+        """Number of currently active video downloads."""
+        return len(self._active_keys)
+
     def _ordered_clients(self) -> list[tuple[str, object]]:
         ordered: list[tuple[str, object]] = []
         if self.primary_account_id in self.clients:
@@ -353,6 +358,33 @@ class MediaDownloader:
                 last_error = f"无法访问目标消息（{type(exc).__name__}）"
         raise ValueError(last_error or "当前账号均无法访问该消息链接")
 
+    async def _download_target(self, peer: int | str, msg_id: int, label: str) -> None:
+        try:
+            client, messages, source_label = await self._resolve_link_messages(peer, msg_id)
+        except ValueError as exc:
+            self.notifier.enqueue(
+                f"⚠️ <b>拉取消息失败</b>\n🔗 <code>{escape(label)}</code>\n{escape(str(exc))}",
+                parse_mode="HTML",
+            )
+            return
+
+        videos = [item for item in messages if is_video_message(item)]
+        if not videos:
+            self.notifier.enqueue(
+                f"ℹ️ <b>该消息不包含可下载的视频</b>\n🔗 <code>{escape(label)}</code>",
+                parse_mode="HTML",
+            )
+            return
+
+        for item in videos:
+            result = await self.download_message(client, item, source_label=source_label)
+            self._notify_result(result, trigger=f"链接/转存 · {source_label}")
+
+    async def handle_targets(self, targets: list[tuple[int | str, int]]) -> None:
+        """Resolve and download videos from ``(peer, message_id)`` targets."""
+        for peer, msg_id in targets:
+            await self._download_target(peer, msg_id, f"{peer}/{msg_id}")
+
     async def handle_links(self, links: list[str]) -> None:
         """Resolve and download videos from one or more Telegram message links."""
         for link in links:
@@ -364,23 +396,4 @@ class MediaDownloader:
                 )
                 continue
             peer, msg_id = parsed
-            try:
-                client, messages, source_label = await self._resolve_link_messages(peer, msg_id)
-            except ValueError as exc:
-                self.notifier.enqueue(
-                    f"⚠️ <b>拉取消息失败</b>\n🔗 <code>{escape(link)}</code>\n{escape(str(exc))}",
-                    parse_mode="HTML",
-                )
-                continue
-
-            videos = [item for item in messages if is_video_message(item)]
-            if not videos:
-                self.notifier.enqueue(
-                    f"ℹ️ <b>该链接消息不包含可下载的视频</b>\n🔗 <code>{escape(link)}</code>",
-                    parse_mode="HTML",
-                )
-                continue
-
-            for item in videos:
-                result = await self.download_message(client, item, source_label=source_label)
-                self._notify_result(result, trigger=f"链接拉取 · {source_label}")
+            await self._download_target(peer, msg_id, link)

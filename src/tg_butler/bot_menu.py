@@ -383,7 +383,8 @@ class TelegramMenu:
     async def _handle_dl(self, text: str) -> None:
         if self.on_media_link is None:
             await self.send(
-                "⚠️ 媒体下载或链接触发尚未启用。\n请在网页「设置与缓存 → 媒体下载」中开启后再试。",
+                "⚠️ 当前未由本机器人承接链接下载（如已配置「专属媒体下载机器人」，请直接发给该机器人"
+                "；否则请在网页「设置与缓存 → 媒体下载」中开启）。",
                 keyboard=MAIN_KEYBOARD,
             )
             return

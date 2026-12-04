@@ -36,6 +36,7 @@ SECRET_FIELDS = {
     "TG_BOT_TOKEN",
     "TG_MONITOR_BOT_TOKEN",
     "TG_REPORT_BOT_TOKEN",
+    "TG_MEDIA_BOT_TOKEN",
     "SUMMARY_API_KEY",
 }
 SECTIONS = {
@@ -47,9 +48,12 @@ SECTIONS = {
         "TG_MONITOR_NOTIFY_CHAT_ID",
         "TG_REPORT_BOT_TOKEN",
         "TG_REPORT_NOTIFY_CHAT_ID",
+        "TG_MEDIA_BOT_TOKEN",
+        "TG_MEDIA_NOTIFY_CHAT_ID",
     },
     "monitor": {"TG_MONITOR_BOT_TOKEN", "TG_MONITOR_NOTIFY_CHAT_ID"},
     "report": {"TG_REPORT_BOT_TOKEN", "TG_REPORT_NOTIFY_CHAT_ID"},
+    "media": {"TG_MEDIA_BOT_TOKEN", "TG_MEDIA_NOTIFY_CHAT_ID"},
     "ai": {"SUMMARY_API_KEY"},
 }
 
@@ -85,7 +89,7 @@ def create_app(config: Path, *, control=system_control) -> Flask:
         SESSION_COOKIE_SAMESITE="Strict",
         SESSION_COOKIE_SECURE=options["secure_cookie"],
         PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
-        MAX_CONTENT_LENGTH=21 * 1024 * 1024,
+        MAX_CONTENT_LENGTH=50 * 1024 * 1024,
     )
     gateway = TelegramGateway(config, control)
     app.extensions["admin_store"] = admin
@@ -309,6 +313,7 @@ def create_app(config: Path, *, control=system_control) -> Flask:
                 "TG_NOTIFY_CHAT_ID",
                 "TG_MONITOR_NOTIFY_CHAT_ID",
                 "TG_REPORT_NOTIFY_CHAT_ID",
+                "TG_MEDIA_NOTIFY_CHAT_ID",
             }
         }
         configured = {
@@ -379,6 +384,9 @@ def create_app(config: Path, *, control=system_control) -> Flask:
                 values[key] = value
             if section == "ai" and supplied.get("clear_key") is True:
                 values["SUMMARY_API_KEY"] = ""
+            elif section == "media" and supplied.get("clear_media") is True:
+                values["TG_MEDIA_BOT_TOKEN"] = ""
+                values["TG_MEDIA_NOTIFY_CHAT_ID"] = ""
             save_credentials(root / ".env", values, section, locked=True)
         if section == "application":
             gateway.clear_cache()
@@ -642,16 +650,26 @@ def create_app(config: Path, *, control=system_control) -> Flask:
         async def send():
             values = dotenv_values(root / ".env")
             role = str((request.get_json() or {}).get("role", "monitor"))
-            if role not in {"monitor", "report"}:
+            if role not in {"monitor", "report", "media"}:
                 raise ValueError("无效通知机器人角色")
-            token_key = "TG_MONITOR_BOT_TOKEN" if role == "monitor" else "TG_REPORT_BOT_TOKEN"
-            chat_key = (
-                "TG_MONITOR_NOTIFY_CHAT_ID" if role == "monitor" else "TG_REPORT_NOTIFY_CHAT_ID"
-            )
-            credentials = NotificationCredentials(
-                bot_token=values.get(token_key) or values.get("TG_BOT_TOKEN", ""),
-                notify_chat_id=values.get(chat_key) or values.get("TG_NOTIFY_CHAT_ID", ""),
-            )
+            if role == "media":
+                credentials = NotificationCredentials(
+                    bot_token=values.get("TG_MEDIA_BOT_TOKEN") or "",
+                    notify_chat_id=values.get("TG_MEDIA_NOTIFY_CHAT_ID") or "",
+                )
+            else:
+                token_key = (
+                    "TG_MONITOR_BOT_TOKEN" if role == "monitor" else "TG_REPORT_BOT_TOKEN"
+                )
+                chat_key = (
+                    "TG_MONITOR_NOTIFY_CHAT_ID"
+                    if role == "monitor"
+                    else "TG_REPORT_NOTIFY_CHAT_ID"
+                )
+                credentials = NotificationCredentials(
+                    bot_token=values.get(token_key) or values.get("TG_BOT_TOKEN", ""),
+                    notify_chat_id=values.get(chat_key) or values.get("TG_NOTIFY_CHAT_ID", ""),
+                )
             notifier = make_notifier(load_settings(config), credentials)
             try:
                 await notifier.send("✅ TG-Butler 网页通知测试成功。")

@@ -25,6 +25,7 @@ from tg_butler.config import (
     Settings,
     time_parts,
 )
+from tg_butler.media_bot import MediaBot
 from tg_butler.media_download import MediaDownloader
 from tg_butler.notify import Notifier
 from tg_butler.store import Store
@@ -143,6 +144,10 @@ async def run(
         monitor_notifier if same_notifier else make_notifier(settings, report_credentials)
     )
     notifiers = [monitor_notifier] if same_notifier else [monitor_notifier, report_notifier]
+    media_credentials = credentials.media_notification()
+    media_notifier = make_notifier(settings, media_credentials) if media_credentials else None
+    if media_notifier is not None:
+        notifiers.append(media_notifier)
     active_account_ids = {group.account_id for group in settings.groups if group.enabled} | {
         job.account_id for job in settings.checkins if job.enabled
     }
@@ -159,7 +164,7 @@ async def run(
             clients,
             settings.media_download.account_id,
             settings.media_download.download_dir,
-            monitor_notifier,
+            media_notifier or monitor_notifier,
             max_concurrent=settings.media_download.max_concurrent,
         )
         if settings.media_download.enabled
@@ -178,6 +183,8 @@ async def run(
     dialog_names: dict[str, dict[int, str]] = {}
     menu = None
     menu_task = None
+    media_bot = None
+    media_bot_task = None
 
     async def restart_after_menu_change() -> None:
         # Let the confirmation message leave Telegram before systemd restarts us.
@@ -309,18 +316,30 @@ async def run(
                         downloader.handle_watch_message, events.NewMessage(chats=watch_ids)
                     )
         workers = [asyncio.create_task(item.worker()) for item in notifiers]
+        resolved_config = config_path or settings.data_dir.parent / "config.yaml"
         menu = TelegramMenu(
             monitor_credentials.bot_token.get_secret_value(),
             monitor_credentials.notify_chat_id,
-            config_path or settings.data_dir.parent / "config.yaml",
+            resolved_config,
             on_changed=restart_after_menu_change,
             on_media_link=(
                 downloader.handle_links
-                if downloader is not None and settings.media_download.bot_link_enabled
+                if media_credentials is None
+                and downloader is not None
+                and settings.media_download.bot_link_enabled
                 else None
             ),
         )
         menu_task = asyncio.create_task(menu.run())
+        if media_credentials is not None:
+            media_bot = MediaBot(
+                media_credentials.bot_token.get_secret_value(),
+                media_credentials.notify_chat_id,
+                resolved_config,
+                downloader,
+                on_changed=restart_after_menu_change,
+            )
+            media_bot_task = asyncio.create_task(media_bot.run())
         if settings.summary.enabled:
             scheduler.add_job(
                 daily,
@@ -373,6 +392,12 @@ async def run(
             menu_task.cancel()
             with suppress(asyncio.CancelledError):
                 await menu_task
+        if media_bot is not None:
+            await media_bot.close()
+        if media_bot_task is not None:
+            media_bot_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await media_bot_task
         if scheduler.running:
             scheduler.shutdown(wait=False)
             # APScheduler schedules its shutdown on the event loop.

@@ -193,3 +193,93 @@ async def test_bot_menu_handles_dl_command_and_bare_links(tmp_path: Path):
     assert received == [["https://t.me/c/12345/67"], ["https://t.me/mychan/88"]]
     assert menu.send.await_count == 2
     await menu.close()
+
+
+def test_media_credentials_optional_and_clearable(tmp_path: Path):
+    from tg_butler.config import Credentials
+    from tg_butler.menu import save_credentials
+
+    creds = Credentials(
+        api_id=123,
+        api_hash="hash",
+        monitor_bot_token="m-tok",
+        monitor_notify_chat_id=111,
+        report_bot_token="r-tok",
+        report_notify_chat_id=111,
+    )
+    assert creds.media_notification() is None
+
+    creds_with_media = Credentials(
+        api_id=123,
+        api_hash="hash",
+        monitor_bot_token="m-tok",
+        monitor_notify_chat_id=111,
+        report_bot_token="r-tok",
+        report_notify_chat_id=111,
+        media_bot_token="media-tok",
+        media_notify_chat_id=222,
+    )
+    media = creds_with_media.media_notification()
+    assert media is not None
+    assert media.bot_token.get_secret_value() == "media-tok"
+    assert media.notify_chat_id == 222
+
+    env_path = tmp_path / ".env"
+    save_credentials(
+        env_path,
+        {"TG_MEDIA_BOT_TOKEN": "media-tok", "TG_MEDIA_NOTIFY_CHAT_ID": "222"},
+        "media",
+    )
+    assert "TG_MEDIA_BOT_TOKEN='media-tok'" in env_path.read_text(encoding="utf-8")
+    save_credentials(
+        env_path,
+        {"TG_MEDIA_BOT_TOKEN": "", "TG_MEDIA_NOTIFY_CHAT_ID": ""},
+        "media",
+    )
+    assert "TG_MEDIA_BOT_TOKEN=''" in env_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_media_bot_handles_links_forwards_and_watch_commands(tmp_path: Path):
+    from tg_butler.media_bot import MediaBot
+
+    cfg = tmp_path / "config.yaml"
+    save_settings(
+        cfg,
+        {
+            "data_dir": "data",
+            "media_download": {"enabled": True, "download_dir": "inbox", "bot_link_enabled": True},
+        },
+    )
+    downloader = SimpleNamespace(
+        active_count=0,
+        handle_links=AsyncMock(),
+        handle_targets=AsyncMock(),
+    )
+    on_changed = AsyncMock()
+    bot = MediaBot("token", 999, cfg, downloader, on_changed=on_changed)
+    bot.send = AsyncMock()
+
+    assert MediaBot._is_admin({"message": {"chat": {"id": 999}, "from": {"id": 999}}}, 999)
+    assert not MediaBot._is_admin({"message": {"chat": {"id": 999}, "from": {"id": 111}}}, 999)
+
+    await bot.handle_message({"text": "看看这个 https://t.me/c/123456/77"})
+    await bot.handle_message(
+        {
+            "forward_origin": {
+                "type": "channel",
+                "chat": {"id": -100555666},
+                "message_id": 88,
+            }
+        }
+    )
+    for task in list(bot._bg_tasks):
+        await task
+
+    downloader.handle_links.assert_awaited_once_with(["https://t.me/c/123456/77"])
+    downloader.handle_targets.assert_awaited_once_with([(-100555666, 88)])
+
+    await bot.handle_message({"text": "/watch add -100777888"})
+    assert load_settings(cfg).media_download.watch_chat_ids == [-100777888]
+    assert on_changed.await_count == 1
+    await bot.close()
