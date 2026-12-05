@@ -322,6 +322,10 @@ async def run(
             monitor_credentials.notify_chat_id,
             resolved_config,
             on_changed=restart_after_menu_change,
+            on_media_stop=(
+                downloader.stop_download if downloader is not None and media_credentials is None
+                else None
+            ),
             on_media_link=(
                 downloader.handle_links
                 if media_credentials is None

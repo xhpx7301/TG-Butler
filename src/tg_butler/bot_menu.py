@@ -14,6 +14,7 @@ import yaml
 
 from tg_butler.config import Settings, load_settings, time_parts
 from tg_butler.media_download import extract_telegram_links
+from tg_butler.media_retry import STOP_PREFIX, handle_stop_callback
 from tg_butler.menu import save_settings
 
 log = logging.getLogger(__name__)
@@ -63,6 +64,7 @@ class TelegramMenu:
         *,
         on_changed: Callable[[], Awaitable[None]] | None = None,
         on_media_link: Callable[[list[str]], Awaitable[None]] | None = None,
+        on_media_stop: Callable[[str], Awaitable[str]] | None = None,
     ):
         self.base_url = f"https://api.telegram.org/bot{token}"
         self.admin_chat_id = int(admin_chat_id)
@@ -73,6 +75,7 @@ class TelegramMenu:
         self.pending: str | None = None
         self.on_changed = on_changed
         self.on_media_link = on_media_link
+        self.on_media_stop = on_media_stop
         self._bg_tasks: set[asyncio.Task] = set()
         self._stopped = False
 
@@ -406,6 +409,10 @@ class TelegramMenu:
     async def handle_callback(self, callback: dict) -> None:
         callback_id = str(callback.get("id", ""))
         data = str(callback.get("data", ""))
+        if data.startswith(STOP_PREFIX):
+            if self._is_admin({"callback_query": callback}, self.admin_chat_id):
+                await handle_stop_callback(self._call, callback, self.on_media_stop)
+            return
         if callback_id:
             await self._answer_callback(callback_id)
         if data == "menu:main":

@@ -13,6 +13,7 @@ import yaml
 
 from tg_butler.config import Settings, load_settings
 from tg_butler.media_download import MediaDownloader, extract_telegram_links
+from tg_butler.media_retry import STOP_PREFIX, handle_stop_callback
 from tg_butler.menu import save_settings
 
 log = logging.getLogger(__name__)
@@ -281,6 +282,11 @@ class MediaBot:
     async def handle_callback(self, callback: dict) -> None:
         callback_id = str(callback.get("id", ""))
         data = str(callback.get("data", ""))
+        if data.startswith(STOP_PREFIX):
+            if self._is_admin({"callback_query": callback}, self.admin_chat_id):
+                stop = self.downloader.stop_download if self.downloader is not None else None
+                await handle_stop_callback(self._call, callback, stop)
+            return
         if callback_id:
             await self._call("answerCallbackQuery", {"callback_query_id": callback_id})
         if data == "media:main":

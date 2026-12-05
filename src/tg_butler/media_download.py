@@ -15,10 +15,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from telethon.errors import FloodWaitError, RPCError
+from telethon.errors import RPCError
 from telethon.tl.types import Document, DocumentAttributeAnimated, DocumentAttributeFilename
 from telethon.utils import get_display_name
 
+from tg_butler.media_retry import DownloadStopped, MediaRetry
 from tg_butler.media_transfer import TelegramMediaTransfer
 
 log = logging.getLogger(__name__)
@@ -56,7 +57,7 @@ GENERIC_STEMS = {"video", "document", "file", "media", "unnamed"}
 
 @dataclass(slots=True)
 class DownloadResult:
-    status: str  # downloaded | skipped | not_video | error
+    status: str  # downloaded | skipped | not_video | stopped
     path: Path | None = None
     size_bytes: int = 0
     detail: str = ""
@@ -214,6 +215,7 @@ class MediaDownloader:
         self.notifier = notifier
         self._semaphore = asyncio.Semaphore(max_concurrent)
         self._transfers: dict[int, TelegramMediaTransfer] = defaultdict(TelegramMediaTransfer)
+        self._retry = MediaRetry(notifier)
         self._active_keys: set[tuple[int, int]] = set()
 
     @property
@@ -235,6 +237,9 @@ class MediaDownloader:
         with suppress(OSError):
             os.chmod(self.download_dir, 0o2775)
 
+    async def stop_download(self, token: str) -> str:
+        return await self._retry.stop(token)
+
     async def download_message(
         self, client, message, *, source_label: str = ""
     ) -> DownloadResult:
@@ -248,13 +253,15 @@ class MediaDownloader:
         if key in self._active_keys:
             return DownloadResult(status="skipped", detail="该视频正在下载中，已跳过重复任务")
 
+        filename = build_video_filename(message, source_label)
+        target = self.download_dir / filename
+        ext = target.suffix or ".mp4"
+        tmp_path = self.download_dir / f".part-{abs(chat_id)}-{msg_id}-{uuid4().hex[:6]}{ext}"
         self._active_keys.add(key)
-        tmp_path: Path | None = None
-        try:
+
+        async def attempt(waiting) -> DownloadResult:
             async with self._semaphore:
                 self._ensure_download_dir()
-                filename = build_video_filename(message, source_label)
-                target = self.download_dir / filename
                 if target.is_file() and target.stat().st_size > 0:
                     return DownloadResult(
                         status="skipped",
@@ -262,40 +269,29 @@ class MediaDownloader:
                         size_bytes=target.stat().st_size,
                         detail="目标文件已存在",
                     )
-                ext = target.suffix or ".mp4"
-                part_name = f".part-{abs(chat_id)}-{msg_id}-{uuid4().hex[:6]}{ext}"
-                tmp_path = self.download_dir / part_name
                 document = getattr(message, "document", None)
                 if isinstance(document, Document) and document.size > 0:
-                    saved = await self._transfers[id(client)].download(client, message, tmp_path)
+                    saved = await self._transfers[id(client)].download(
+                        client, message, tmp_path,
+                        on_wait=lambda seconds: waiting("Telegram 限流", seconds),
+                    )
                 else:
                     saved = await client.download_media(message, file=str(tmp_path))
                 if not saved or not await asyncio.to_thread(os.path.isfile, saved):
-                    return DownloadResult(status="error", detail="Telegram 未返回有效的视频文件")
+                    raise OSError("Telegram 未返回有效的视频文件")
                 saved_path = Path(saved)
+                size = await asyncio.to_thread(os.path.getsize, saved_path)
                 with suppress(OSError):
                     os.chmod(saved_path, 0o664)
                 os.replace(saved_path, target)
-                size = target.stat().st_size
                 return DownloadResult(status="downloaded", path=target, size_bytes=size)
-        except FloodWaitError as exc:
-            log.warning(
-                "Telegram FloodWait while downloading %s/%s: %ss",
-                chat_id,
-                msg_id,
-                exc.seconds,
-            )
-            return DownloadResult(
-                status="error", detail=f"触发 Telegram 限流，请 {exc.seconds} 秒后重试"
-            )
-        except (RPCError, OSError, ValueError) as exc:
-            log.exception("Video download failed for %s/%s", chat_id, msg_id)
-            return DownloadResult(status="error", detail=f"下载失败：{type(exc).__name__}")
+
+        try:
+            return await self._retry.run(tmp_path, filename, attempt)
+        except DownloadStopped:
+            return DownloadResult(status="stopped")
         finally:
             self._active_keys.discard(key)
-            if tmp_path is not None:
-                with suppress(OSError):
-                    tmp_path.unlink(missing_ok=True)
 
     def _notify_result(self, result: DownloadResult, *, trigger: str) -> None:
         if result.status == "downloaded" and result.path is not None:
@@ -315,11 +311,6 @@ class MediaDownloader:
                     if result.path is not None
                     else ""
                 ),
-                parse_mode="HTML",
-            )
-        elif result.status == "error":
-            self.notifier.enqueue(
-                f"⚠️ <b>视频下载失败</b>（{escape(trigger)}）\n{escape(result.detail)}",
                 parse_mode="HTML",
             )
 

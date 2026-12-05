@@ -126,7 +126,11 @@ class TelegramMediaTransfer:
             self._parallelism = 2
         self._downloads += 1
         try:
-            with path.open("wb") as output:
+            with path.open("ab+") as output:
+                saved = output.tell()
+                offset = saved if saved == total else min(saved, total) // PART_SIZE * PART_SIZE
+                if saved != offset:
+                    output.truncate(offset)
                 while offset < total:
                     end = min(total, offset + self._parallelism * PART_SIZE)
                     offsets = range(offset, end, PART_SIZE)

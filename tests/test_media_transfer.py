@@ -9,6 +9,8 @@ import pytest
 from telethon import TelegramClient, errors, types
 from telethon.sessions import MemorySession
 
+from tg_butler.bot_menu import TelegramMenu
+from tg_butler.media_bot import MediaBot
 from tg_butler.media_download import MediaDownloader
 from tg_butler.media_transfer import PART_SIZE, TelegramMediaTransfer
 
@@ -111,9 +113,72 @@ async def test_media_never_publishes_a_truncated_file(tmp_path):
     client = _client()
     message = SimpleNamespace(id=4, chat_id=-1005, document=_document(b"expected more"))
     client._call = AsyncMock(return_value=types.upload.File(types.storage.FileMp4(), 0, b"short"))
-    downloader = MediaDownloader({"default": client}, "default", tmp_path, None)
+    notice = asyncio.Queue()
+    notifier = SimpleNamespace(enqueue=lambda text, **kw: notice.put_nowait(kw["reply_markup"]))
+    downloader = MediaDownloader({"default": client}, "default", tmp_path, notifier)
+    existing = tmp_path / "keep.mp4"
+    existing.write_bytes(b"existing file")
+    job = asyncio.create_task(downloader.download_message(client, message))
+    markup = await asyncio.wait_for(notice.get(), 2)
+    data = markup["inline_keyboard"][0][0]["callback_data"]
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        next(tmp_path.glob(".part-*")).name, "keep.mp4"
+    ]
+    assert await downloader.stop_download(data.split(":", 1)[1]) == "已停止下载并清理临时文件。"
+    assert (await job).status == "stopped"
+    assert list(tmp_path.iterdir()) == [existing]
+    assert existing.read_bytes() == b"existing file"
 
+
+async def test_media_retries_a_network_failure_from_the_saved_part(tmp_path, monkeypatch):
+    monkeypatch.setattr("tg_butler.media_retry.RETRY_DELAY", 0)
+    content = b"a" * (2 * PART_SIZE) + b"end"
+    client = _client()
+    message = SimpleNamespace(id=4, chat_id=-1005, document=_document(content))
+    calls = Counter()
+    notices = []
+    notifier = SimpleNamespace(enqueue=lambda text, **kw: notices.append((text, kw)))
+
+    async def call(sender, request):
+        offset = request.offset
+        calls[offset] += 1
+        if offset == 2 * PART_SIZE and calls[offset] == 1:
+            raise ConnectionResetError("simulated interruption")
+        return types.upload.File(types.storage.FileMp4(), 0, content[offset:offset + PART_SIZE])
+
+    client._call = call
+    downloader = MediaDownloader({"default": client}, "default", tmp_path, notifier)
     result = await downloader.download_message(client, message)
 
-    assert result.status == "error"
-    assert list(tmp_path.iterdir()) == []
+    assert result.path.read_bytes() == content
+    assert calls == {0: 1, PART_SIZE: 1, 2 * PART_SIZE: 2}
+    assert len(notices) == 1
+    button = notices[0][1]["reply_markup"]["inline_keyboard"][0][0]
+    assert "已结束" in await downloader.stop_download(button["callback_data"].split(":", 1)[1])
+    assert result.path.is_file()
+
+
+@pytest.mark.parametrize("dedicated", [False, True])
+async def test_media_stop_button_checks_admin_and_updates_notice(tmp_path, dedicated):
+    stop = AsyncMock(return_value="已停止下载并清理临时文件。")
+    if dedicated:
+        bot = MediaBot("token", 42, tmp_path, SimpleNamespace(stop_download=stop))
+    else:
+        bot = TelegramMenu("token", 42, tmp_path, on_media_stop=stop)
+    bot._call = AsyncMock()
+    callback = {
+        "id": "any",
+        "data": "media_stop:test-token",
+        "from": {"id": 99},
+        "message": {"chat": {"id": 42}, "message_id": 8, "text": "视频下载暂时中断"},
+    }
+    await bot.handle_callback(callback)
+    stop.assert_not_called()
+    callback["from"]["id"] = 42
+    await bot.handle_callback(callback)
+    stop.assert_awaited_once_with("test-token")
+    assert [call.args[0] for call in bot._call.await_args_list] == [
+        "answerCallbackQuery", "editMessageText",
+    ]
+    assert bot._call.await_args.args[1]["reply_markup"] == {"inline_keyboard": []}
+    await bot.close()
