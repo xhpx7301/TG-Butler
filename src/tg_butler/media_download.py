@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import re
+from collections import defaultdict
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
@@ -15,8 +16,10 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from telethon.errors import FloodWaitError, RPCError
-from telethon.tl.types import DocumentAttributeAnimated, DocumentAttributeFilename
+from telethon.tl.types import Document, DocumentAttributeAnimated, DocumentAttributeFilename
 from telethon.utils import get_display_name
+
+from tg_butler.media_transfer import TelegramMediaTransfer
 
 log = logging.getLogger(__name__)
 
@@ -210,6 +213,7 @@ class MediaDownloader:
         self.download_dir = Path(download_dir)
         self.notifier = notifier
         self._semaphore = asyncio.Semaphore(max_concurrent)
+        self._transfers: dict[int, TelegramMediaTransfer] = defaultdict(TelegramMediaTransfer)
         self._active_keys: set[tuple[int, int]] = set()
 
     @property
@@ -261,7 +265,11 @@ class MediaDownloader:
                 ext = target.suffix or ".mp4"
                 part_name = f".part-{abs(chat_id)}-{msg_id}-{uuid4().hex[:6]}{ext}"
                 tmp_path = self.download_dir / part_name
-                saved = await client.download_media(message, file=str(tmp_path))
+                document = getattr(message, "document", None)
+                if isinstance(document, Document) and document.size > 0:
+                    saved = await self._transfers[id(client)].download(client, message, tmp_path)
+                else:
+                    saved = await client.download_media(message, file=str(tmp_path))
                 if not saved or not await asyncio.to_thread(os.path.isfile, saved):
                     return DownloadResult(status="error", detail="Telegram 未返回有效的视频文件")
                 saved_path = Path(saved)
