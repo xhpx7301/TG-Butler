@@ -33,6 +33,7 @@ from tg_butler.summary import message_link, send_daily
 
 log = logging.getLogger(__name__)
 LINK_RE = re.compile(r"(?:https?://|www\.|t\.me/)", re.IGNORECASE)
+COUPON_CODE_RE = re.compile(r"(?:[A-Z]+[0-9]|[0-9]+[A-Z])[A-Z0-9]*")
 
 
 def make_client(
@@ -79,6 +80,8 @@ def report_alert_matches(group, text: str, message) -> bool:
         checks.append(getattr(message, "photo", None) is not None or mime_type.startswith("image/"))
     if group.report_links:
         checks.append(bool(LINK_RE.search(text or "")))
+    if group.report_coupon_codes:
+        checks.append(bool(COUPON_CODE_RE.fullmatch((text or "").strip())))
     return bool(checks) and any(checks)
 
 

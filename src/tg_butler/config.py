@@ -34,6 +34,7 @@ class Group(StrictModel):
     report_match_mode: str = "any"
     report_images: bool = False
     report_links: bool = False
+    report_coupon_codes: bool = False
 
     @model_validator(mode="before")
     @classmethod

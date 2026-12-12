@@ -1544,6 +1544,14 @@ function addGroup(group = {}, isNew = false) {
     "关注用户发送包含链接的消息时触发自定义机器人提醒。",
     "checkbox"
   );
+  inputField(
+    subFields,
+    "report_coupon_codes",
+    "命中优惠码消息",
+    group.report_coupon_codes,
+    "关注用户单独发送大写英文字母与数字混合的优惠码时提醒，例如 AB12CD34。",
+    "checkbox"
+  );
   subpanel.append(subFields);
   body.append(subpanel);
 
@@ -1769,6 +1777,7 @@ function groupValues(box) {
     report_match_mode: (row.report_match_mode || "any").trim().toLowerCase() || "any",
     report_images: Boolean(row.report_images),
     report_links: Boolean(row.report_links),
+    report_coupon_codes: Boolean(row.report_coupon_codes),
   };
 }
 

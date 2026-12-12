@@ -170,6 +170,7 @@ class TelegramMenu:
             "/group 群组ID notify_all on\n"
             "/group 群组ID daily_summary off\n"
             "/group 群组ID report_filter_enabled on\n"
+            "/group 群组ID report_coupon_codes on\n"
             "/group 群组ID watch_users 123,456\n"
             "/group 群组ID report_keywords 关键词1,关键词2"
         )
@@ -251,7 +252,8 @@ class TelegramMenu:
     async def _change_group(self, command: str) -> None:
         match = re.fullmatch(
             r"/group\s+(-?\d+)\s+"
-            r"(name|notify_all|daily_summary|report_filter_enabled|watch_users|report_keywords|report_images|report_links)\s+(.+)",
+            r"(name|notify_all|daily_summary|report_filter_enabled|watch_users|report_keywords|"
+            r"report_images|report_links|report_coupon_codes)\s+(.+)",
             command,
         )
         if not match:
@@ -269,6 +271,7 @@ class TelegramMenu:
             "report_filter_enabled",
             "report_images",
             "report_links",
+            "report_coupon_codes",
         }:
             if value.lower() not in {"on", "off", "1", "0", "true", "false"}:
                 raise ValueError("开关值请使用 on 或 off")

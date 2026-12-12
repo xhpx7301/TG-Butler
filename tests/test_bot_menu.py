@@ -39,7 +39,9 @@ async def test_menu_changes_group_filter_and_persists(menu):
     assert menu._read()["groups"][0]["notify_all"] is True
     await menu.handle_text("/group -100123 watch_users 8, 9")
     assert menu._read()["groups"][0]["watch_users"] == [8, 9]
-    assert menu.on_changed.await_count == 2
+    await menu.handle_text("/group -100123 report_coupon_codes on")
+    assert menu._read()["groups"][0]["report_coupon_codes"] is True
+    assert menu.on_changed.await_count == 3
 
 
 @pytest.mark.asyncio

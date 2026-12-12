@@ -148,6 +148,26 @@ def test_secret_values_not_returned_to_browser(web):
     assert response.json["accounts"] == [{"id": "default", "authorized": False}]
 
 
+def test_web_saves_coupon_filter_per_group(web):
+    app, config, _ = web
+    save_settings(
+        config,
+        {"groups": [{"id": -100123, "report_filter_enabled": True}, {"id": -100456}]},
+    )
+    client = app.test_client()
+    headers = authenticate(client)
+    state = client.get("/api/state").json
+    settings = state["config"]
+    settings["groups"][0]["report_coupon_codes"] = True
+    response = client.post(
+        "/api/config", json={"revision": state["revision"], "config": settings}, headers=headers
+    )
+    assert response.status_code == 200, response.json
+    groups = client.get("/api/state").json["config"]["groups"]
+    assert groups[0]["report_coupon_codes"] is True
+    assert groups[1] == {"id": -100456}
+
+
 def test_stale_config_and_invalid_input_never_overwrite(web):
     app, config, _ = web
     client = app.test_client()

@@ -322,6 +322,7 @@ groups:
     report_match_mode: any # any=任一关键词；all=全部关键词
     report_images: false # 关注用户发图片时通知自定义机器人
     report_links: false # 关注用户发链接时通知自定义机器人
+    report_coupon_codes: false # 关注用户单独发大写字母和数字混合的优惠码时提醒
 
 checkins:
   - name: 某群每日签到
@@ -335,7 +336,9 @@ checkins:
     require_reply: true
 ```
 
-时间使用 `HH:MM` 格式并加引号，全部以 `timezone` 为准。建议使用 `Asia/Shanghai` 等无夏令时的时区。`watch_users: []` 表示不指定关注用户；`notify_all: true` 表示关注-日报机器人提醒群内所有收到的新消息。`report_filter_enabled: false` 时，关注用户的每条消息由关注-日报机器人提醒；开启后才由自定义机器人按 `report_keywords`、`report_images`、`report_links` 筛选提醒，多个条件之间是“或”。群内消息不论是否来自关注用户，都会入库以便日报使用。
+时间使用 `HH:MM` 格式并加引号，全部以 `timezone` 为准。建议使用 `Asia/Shanghai` 等无夏令时的时区。`watch_users: []` 表示不指定关注用户；`notify_all: true` 表示关注-日报机器人提醒群内所有收到的新消息。`report_filter_enabled: false` 时，关注用户的每条消息由关注-日报机器人提醒；开启后才由自定义机器人按 `report_keywords`、`report_images`、`report_links`、`report_coupon_codes` 筛选提醒，多个条件之间是“或”。群内消息不论是否来自关注用户，都会入库以便日报使用。
+
+优惠码规则默认关闭，可在 Web 后台「监控群组」的自定义机器人筛选分流中开启「命中优惠码消息」。去掉首尾空白后，消息全文须由大写英文字母和数字组成，且两者都要出现，例如 `AB12CD34`。
 
 签到群可以只配置在 `checkins` 中，无须同时放入 `groups`。每个签到任务名称必须唯一，每个群 ID 在 `groups` 中也只能出现一次。
 

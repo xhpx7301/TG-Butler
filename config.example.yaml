@@ -27,6 +27,7 @@ groups:
     report_match_mode: any # any 或 all
     report_images: false
     report_links: false
+    report_coupon_codes: false
 
 checkins: []
 # To enable check-ins, replace the empty list above with:

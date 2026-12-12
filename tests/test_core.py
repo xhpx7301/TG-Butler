@@ -124,6 +124,39 @@ def test_report_filters_match_keywords_links_and_images():
     assert not report_alert_matches(group, "只有重要", SimpleNamespace())
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("AB12CD34", True),
+        (" \n12AB34CD\t", True),
+        ("ABCDEFGH", False),
+        ("12345678", False),
+        ("AB12cd34", False),
+        ("ＡＢ１２", False),
+        ("AB12-CD34", False),
+        ("AB12 CD34", False),
+        ("优惠码 AB12CD34", False),
+        ("https://example.test/AB12CD34", False),
+        ("", False),
+    ],
+)
+def test_coupon_filter_matches_only_whole_uppercase_alphanumeric_codes(text, expected):
+    group = Group(
+        id=1,
+        report_filter_enabled=True,
+        report_coupon_codes=True,
+        report_keywords=["重要", "项目"],
+        report_match_mode="all",
+    )
+    assert report_alert_matches(group, text, SimpleNamespace()) is expected
+
+
+def test_legacy_config_does_not_match_coupon_codes_by_default():
+    group = Group(id=1, report_keywords=["重要"])
+    assert group.report_coupon_codes is False
+    assert not report_alert_matches(group, "AB12CD34", SimpleNamespace())
+
+
 def test_message_sender_id_uses_resolved_sender_and_falls_back_to_event_id():
     assert (
         message_sender_id(SimpleNamespace(sender_id=None), SimpleNamespace(id=7103835087))
