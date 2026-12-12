@@ -11,6 +11,7 @@ case "$1" in
     media-status)
         /usr/bin/python3 - <<'PY'
 import datetime as dt
+import fcntl
 import json
 from pathlib import Path
 import re
@@ -51,16 +52,22 @@ def zh_systemd_msg(msg: str) -> str:
         return "TG-Butler 任务服务已停止"
     if msg.startswith("tg-butler.service: Deactivated successfully"):
         return "TG-Butler 任务服务已正常退出"
-    if msg.startswith("tg-butler.service: Consumed "):
-        return "本次运行资源消耗：" + msg.split("Consumed ", 1)[1].replace("CPU time", "CPU 时间").replace("memory peak", "内存峰值")
-    if msg.startswith("Starting emby-google-drive.service"):
-        return "正在启动 Emby Google Drive 只读挂载服务..."
-    if msg.startswith("Started emby-google-drive.service"):
-        return "Emby Google Drive 只读挂载服务已启动"
-    if msg.startswith("Stopping emby-google-drive.service"):
-        return "正在停止 Emby Google Drive 挂载服务..."
-    if msg.startswith("Stopped emby-google-drive.service"):
-        return "Emby Google Drive 挂载服务已停止"
+    m_cons = re.search(r"Consumed (.+)$", msg)
+    if m_cons:
+        return "本次运行资源消耗：" + m_cons.group(1).replace("CPU time", "CPU 时间").replace("memory peak", "内存峰值")
+    m_drv = re.match(r"^(Starting|Started|Stopping|Stopped)\s+(emby-(?:google-drive|gdrive)[^.\s]*\.service)", msg)
+    if m_drv:
+        verb = {
+            "Starting": "正在启动",
+            "Started": "已启动",
+            "Stopping": "正在停止",
+            "Stopped": "已停止",
+        }[m_drv.group(1)]
+        return f"{verb} Google Drive 挂载服务（{m_drv.group(2)}）"
+    if "Main process exited" in msg and "status=143" in msg:
+        return "[历史重启] 挂载进程收到停止/重启信号退出 (SIGTERM/143)"
+    if "Failed with result 'exit-code'" in msg:
+        return "[历史重启] 旧挂载进程退出记录（若上方显示运行中，服务已恢复正常）"
     m = re.search(r"TG-Butler started:\s*(\d+)\s*groups,\s*(\d+)\s*check-ins,\s*timezone=(\S+)", msg)
     if m:
         return f"TG-Butler 已就绪：监控群组 {m.group(1)} 个，定时签到 {m.group(2)} 个，时区 {m.group(3)}"
@@ -89,7 +96,7 @@ def format_journal(raw: str) -> str:
             lines.append(f"[{ts}] {msg}")
         else:
             lines.append(zh_systemd_msg(line))
-    return "\n".join(reversed(lines))
+    return clip_lines_top(list(reversed(lines)), 3600)
 
 def zh_emby_msg(msg: str) -> str:
     m = re.match(r"^Info App: Starting entry point (.+)$", msg)
@@ -138,22 +145,61 @@ def format_docker_logs(raw: str) -> str:
             lines.append(f"[{ts}] {zh_emby_msg(m.group(2).strip())}")
         else:
             lines.append(zh_emby_msg(line))
-    return "\n".join(reversed(lines))
+    return clip_lines_top(list(reversed(lines)), 3600)
+
+def clip_lines_top(lines: list[str], max_chars: int = 3500) -> str:
+    out = []
+    total = 0
+    for ln in lines:
+        if len(ln) > 260:
+            ln = ln[:257] + "..."
+        if total + len(ln) + 1 > max_chars and out:
+            break
+        out.append(ln)
+        total += len(ln) + 1
+    return "\n".join(out)
 
 def format_archive_logs(raw: str) -> str:
     lines = []
     for line in raw.splitlines():
-        line = line.strip()
-        if not line:
+        s = line.strip()
+        if not s:
             continue
-        line = (
-            line.replace("Nothing to archive in ", "暂存归档目录为空，无需搬运：")
-            .replace("Starting archive from ", "开始归档搬运：")
-            .replace("Archive finished successfully.", "Google Drive 归档搬运完成。")
-            .replace("Another tg-archive-to-drive run is already in progress; exiting.", "已有归档任务正在运行，跳过本次触发。")
-        )
-        lines.append(line)
-    return "\n".join(reversed(lines))
+        s = re.sub(r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+CST\]", r"[\1]", s)
+        m_pre = re.match(r"^(\[[^\]]+\]\s+\[[^\]]+\]\s+)(.*)$", s)
+        prefix, body = (m_pre.group(1), m_pre.group(2)) if m_pre else ("", s)
+        body_clean = re.sub(r"^(?:<\d+>)?INFO\s*:\s*", "", body).strip()
+        if not body_clean or body_clean == "Transferring:" or body_clean.startswith("* "):
+            continue
+        if "HTTP response code 429" in body_clean or "automated queries" in body_clean or "<!doctype html" in body_clean.lower() or "<html>" in body_clean.lower():
+            m_file = re.match(r"^(?:<\d+>)?ERROR\s*:\s*(.+?):\s*Failed to copy:", body)
+            if m_file:
+                body_out = f"[限流重试] {m_file.group(1)}（Google 429 临时限流，下轮巡检自动续传）"
+            else:
+                body_out = "[限流重试] Google Drive 429 临时限流（下轮巡检自动续传）"
+            lines.append(prefix + body_out)
+            continue
+        if body_clean.endswith(": Copied (new)"):
+            body_out = "已上传（新文件）：" + body_clean[:-len(": Copied (new)")]
+        elif body_clean.endswith(": Copied (replaced existing)"):
+            body_out = "已更新覆盖：" + body_clean[:-len(": Copied (replaced existing)")]
+        elif body_clean.endswith(": Deleted"):
+            body_out = "已清理源文件：" + body_clean[:-len(": Deleted")]
+        elif body_clean.startswith("Transferred:"):
+            body_out = "传输统计：" + body_clean[len("Transferred:"):].strip()
+        elif body_clean.startswith("Elapsed time:"):
+            body_out = "本次耗时：" + body_clean[len("Elapsed time:"):].strip()
+        elif re.search(r"\bETA\b", body_clean) and "/" in body_clean:
+            body_out = "实时进度：" + body_clean
+        else:
+            body_out = (
+                body_clean.replace("Nothing to archive in ", "暂存归档目录为空，无需搬运：")
+                .replace("Starting archive from ", "开始归档搬运：")
+                .replace("Archive finished successfully.", "Google Drive 归档搬运完成。")
+                .replace("Another tg-archive-to-drive run is already in progress; exiting.", "已有归档任务正在运行，跳过本次触发。")
+            )
+        lines.append(prefix + body_out)
+    return clip_lines_top(list(reversed(lines)), 3600)
 
 download_dir = Path("/Aurora/TG-Emby")
 cfg = Path("/opt/tg-butler/config.yaml")
@@ -217,8 +263,87 @@ if download_dir.is_dir():
         })
     inbox_files.sort(key=lambda x: x["ts"], reverse=True)
 
+def mount_unit_for_rule(rid: str) -> str:
+    if rid == "tg-emby":
+        return "emby-google-drive.service"
+    if rid == "googledrive-emby":
+        return "emby-google-drive-library.service"
+    return f"emby-gdrive-{rid}.service"
+
+rules_data = []
+rules_file = Path("/opt/emby-drive/drive-sync-rules.json")
+if rules_file.is_file():
+    try:
+        loaded = json.loads(rules_file.read_text(encoding="utf-8"))
+        rules_data = loaded.get("rules") or []
+    except Exception:
+        rules_data = []
+
+state_data = {}
+state_file = Path("/opt/emby-drive/drive-sync-state.json")
+if state_file.is_file():
+    try:
+        state_data = json.loads(state_file.read_text(encoding="utf-8"))
+    except Exception:
+        state_data = {}
+
+drive_mounts = []
+mount_units = []
+drive_sync_active = []
+for rule in rules_data:
+    rid = str(rule.get("id") or "")
+    if not rid:
+        continue
+    lock_path = Path(f"/run/drive-sync-{rid}.lock")
+    is_running = False
+    if lock_path.exists():
+        try:
+            with lock_path.open("a+", encoding="utf-8") as lfh:
+                try:
+                    fcntl.flock(lfh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl.flock(lfh.fileno(), fcntl.LOCK_UN)
+                except BlockingIOError:
+                    is_running = True
+        except OSError:
+            pass
+    if is_running:
+        st_r = state_data.get(rid) or {}
+        dest_name = rule.get("drive_folder_name") or rid
+        if rule.get("drive_subdir"):
+            dest_name += "/" + str(rule.get("drive_subdir")).strip("/")
+        drive_sync_active.append({
+            "id": rid,
+            "name": rule.get("name") or rid,
+            "mode": rule.get("mode") or "copy",
+            "src_dir": rule.get("src_dir") or "",
+            "dest": dest_name,
+            "since": st_r.get("running_since") or "",
+            "progress": st_r.get("running_progress") or "后台上传中...",
+        })
+    if rule.get("mount_enabled") and rule.get("mount_path"):
+        unit = mount_unit_for_rule(rid)
+        mount_units.append(unit)
+        _, svc_st, _ = out(["/usr/bin/systemctl", "is-active", unit])
+        mp_rc, _, _ = out(["/usr/bin/mountpoint", "-q", str(rule.get("mount_path"))])
+        drive_mounts.append({
+            "id": rid,
+            "name": rule.get("name") or rid,
+            "unit": unit,
+            "mount_path": str(rule.get("mount_path")),
+            "library_name": rule.get("emby_library_name") or "",
+            "service": svc_st or "unknown",
+            "mounted": mp_rc == 0,
+        })
+
+if not mount_units:
+    mount_units = ["emby-google-drive.service"]
+
 _, tgb_journal, _ = out(["/usr/bin/journalctl", "-u", "tg-butler.service", "-n", "60", "--no-pager", "-o", "short-iso"])
-_, ed_journal, _ = out(["/usr/bin/journalctl", "-u", "emby-google-drive.service", "-n", "30", "--no-pager", "-o", "short-iso"])
+j_cmd = ["/usr/bin/journalctl"]
+for u in mount_units:
+    j_cmd.extend(["-u", u])
+j_cmd.extend(["-n", "45", "--no-pager", "-o", "short-iso"])
+_, ed_journal, _ = out(j_cmd)
 p_emby = subprocess.run(["/usr/bin/docker", "logs", "--timestamps", "--tail", "40", "emby-emby-1"], capture_output=True, text=True, timeout=8, check=False)
 emby_logs_raw = ((p_emby.stdout or "") + "\n" + (p_emby.stderr or "")).strip()
 
@@ -238,7 +363,7 @@ drive_log_path = Path("/var/log/drive-sync.log")
 legacy_log_path = Path("/var/log/tg-archive-to-drive.log")
 archive_log_raw = ""
 if drive_log_path.is_file():
-    archive_log_raw = "\n".join(drive_log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-80:])
+    archive_log_raw = "\n".join(drive_log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-150:])
 elif legacy_log_path.is_file():
     archive_log_raw = "\n".join(legacy_log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-50:])
 
@@ -246,6 +371,8 @@ print(json.dumps({
     "tg_butler_service": tgb_state or "unknown",
     "emby_drive_service": ed_state or "unknown",
     "emby_drive_mounted": rc_mp == 0,
+    "drive_mounts": drive_mounts,
+    "drive_sync_active": drive_sync_active,
     "emby_container": {"status": emby_status, "health": emby_health},
     "inbox": {
         "dir": str(download_dir),
