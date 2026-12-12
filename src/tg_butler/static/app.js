@@ -4,6 +4,7 @@ let csrf = "";
 let state = null;
 let currentPage = "overview";
 let currentRunsFilter = "all";
+let currentSettingsTab = "runtime";
 let lastSyncAt = null;
 let loginCountdownTimer = null;
 let loginExpiresAt = 0;
@@ -14,39 +15,49 @@ let currentLookupView = null;
 let backupsLoaded = false;
 let cacheStatsLoaded = false;
 
+/* Workbench Draft State */
+let draftGroups = [];
+let selectedGroupIdx = -1;
+let groupStatusFilter = "all";
+let groupSearchQuery = "";
+
+let draftCheckins = [];
+let selectedCheckinIdx = -1;
+let checkinSearchQuery = "";
+
 const $ = (id) => document.getElementById(id);
 
 const VALID_PAGES = new Set([
   "overview",
-  "telegram",
-  "lookup",
   "groups",
   "checkins",
   "summary",
   "media",
+  "telegram",
+  "lookup",
   "settings",
 ]);
 
 const PAGE_TITLES = {
   overview: "运行概览",
-  telegram: "Telegram 账号",
-  lookup: "查找群组与 ID",
   groups: "监控群组",
   checkins: "定时签到",
   summary: "日报与 AI",
   media: "媒体与 Emby",
-  settings: "设置与缓存",
+  telegram: "Telegram 账号",
+  lookup: "群组与 ID 库",
+  settings: "系统设置",
 };
 
 const PAGE_SUMMARIES = {
-  overview: "查看任务运行状态、配置就绪度与最近执行记录。",
-  telegram: "管理多个 Telegram 账号会话、应用凭据与历史消息导入。",
-  lookup: "带缓存读取群组、成员和实体 ID，支持一键添加到监控或签到。",
-  groups: "配置监控群组、关注用户与双机器人筛选分流规则。",
-  checkins: "管理每日定时签到命令、时间窗口与回复确认正则。",
-  summary: "配置每日群聊摘要、AI 模型缓存与测试发送。",
-  media: "管理 TG 视频自动下载、专属媒体机器人与 Emby 先看后存目录。",
-  settings: "集中管理运行参数、管理员账户、通知机器人、备份与缓存。",
+  overview: "服务状态、配置就绪度与最近执行记录",
+  groups: "在工作台内直接选取群组、群成员或解析 @用户名",
+  checkins: "管理每日定时签到命令、时间与回复确认",
+  summary: "配置每日群聊摘要、AI 模型缓存与测试发送",
+  media: "管理 TG 视频自动下载、专属媒体机器人与 Emby 暂存目录",
+  telegram: "管理多账号 Telethon 会话、应用凭据与历史消息导入",
+  lookup: "集中浏览群组、读取成员与解析公开链接",
+  settings: "管理运行参数、通知机器人、备份恢复与缓存",
 };
 
 const RUN_KIND_LABELS = {
@@ -70,6 +81,7 @@ const STORAGE_KEYS = {
   accounts: "tg_butler_selected_accounts",
   lookup: "tg_butler_lookup_cache_v1",
   aiModels: "tg_butler_ai_models_v1",
+  entityDir: "tg_butler_entity_dir_v1",
 };
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -104,7 +116,6 @@ const ICONS = {
     { d: "M9.9 4.24A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a21.8 21.8 0 0 1-3.17 4.35" },
     { d: "M1 1l22 22" },
   ],
-  chevron: [{ d: "m6 9 6 6 6-6" }],
   checkCircle: [
     { tag: "circle", cx: 12, cy: 12, r: 9 },
     { d: "m9 12 2 2 4-4" },
@@ -133,16 +144,17 @@ function getInitialTheme() {
 
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
-  const btn = $("theme-toggle");
-  if (btn) {
+  const label = theme === "dark" ? "切换到浅色主题" : "切换到深色主题";
+  for (const id of ["theme-toggle", "login-theme-toggle"]) {
+    const btn = $(id);
+    if (!btn) continue;
     btn.replaceChildren(createSvg(theme === "dark" ? ICONS.sun : ICONS.moon));
-    btn.title = theme === "dark" ? "切换到浅色主题" : "切换到深色主题";
-    btn.setAttribute("aria-label", btn.title);
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
   }
 }
 
-applyTheme(getInitialTheme());
-$("theme-toggle").addEventListener("click", () => {
+function toggleTheme() {
   const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   applyTheme(next);
   try {
@@ -150,7 +162,11 @@ $("theme-toggle").addEventListener("click", () => {
   } catch {
     /* ignore */
   }
-});
+}
+
+applyTheme(getInitialTheme());
+$("theme-toggle")?.addEventListener("click", toggleTheme);
+$("login-theme-toggle")?.addEventListener("click", toggleTheme);
 
 /* ---------- Password Visibility ---------- */
 function initPasswordToggles(root = document) {
@@ -174,7 +190,7 @@ function initPasswordToggles(root = document) {
 }
 initPasswordToggles();
 
-/* ---------- Session Storage Cache Helpers ---------- */
+/* ---------- Session Storage & Entity Directory ---------- */
 function readSessionJson(key, fallback) {
   try {
     const raw = sessionStorage.getItem(key);
@@ -188,23 +204,42 @@ function writeSessionJson(key, value) {
   try {
     sessionStorage.setItem(key, JSON.stringify(value));
   } catch {
-    /* ignore quota errors */
+    /* ignore */
   }
 }
 
-function clearBrowserCaches() {
-  aiModelsMem.clear();
-  currentLookupView = null;
-  try {
-    sessionStorage.removeItem(STORAGE_KEYS.lookup);
-    sessionStorage.removeItem(STORAGE_KEYS.aiModels);
-  } catch {
-    /* ignore */
+let entityDirCache = readSessionJson(STORAGE_KEYS.entityDir, {});
+
+function indexEntities(accountId, kind, items) {
+  if (!Array.isArray(items) || !items.length) return;
+  const acc = accountId || "default";
+  let changed = false;
+  for (const item of items) {
+    if (!item || item.error || item.id === undefined || item.id === null) continue;
+    const idStr = String(item.id);
+    const key = `${acc}:${kind}:${idStr}`;
+    entityDirCache[key] = {
+      id: item.id,
+      name: item.name || "",
+      username: item.username || "",
+      kind,
+    };
+    changed = true;
   }
-  updateCachedDialogsDatalist([]);
-  $("lookup-results-panel").hidden = true;
-  $("lookup-cache-badge").hidden = true;
-  $("ai-models-cache-badge").hidden = true;
+  if (changed) writeSessionJson(STORAGE_KEYS.entityDir, entityDirCache);
+}
+
+function lookupEntity(accountId, kind, id) {
+  const idStr = String(id).trim();
+  if (!idStr) return null;
+  const acc = accountId || "default";
+  const direct = entityDirCache[`${acc}:${kind}:${idStr}`];
+  if (direct) return direct;
+  const prefix = `:${kind}:${idStr}`;
+  for (const [k, v] of Object.entries(entityDirCache)) {
+    if (k.endsWith(prefix)) return v;
+  }
+  return null;
 }
 
 function getLookupStore() {
@@ -216,9 +251,8 @@ function saveLookupEntry(accountId, mode, entry) {
   store[accountId] = store[accountId] || {};
   store[accountId][mode] = entry;
   writeSessionJson(STORAGE_KEYS.lookup, store);
-  if (mode === "dialogs" && Array.isArray(entry.items)) {
-    updateCachedDialogsDatalist(entry.items);
-  }
+  if (mode === "dialogs") indexEntities(accountId, "group", entry.items || []);
+  else if (mode.startsWith("members:")) indexEntities(accountId, "user", entry.items || []);
 }
 
 function getLookupEntry(accountId, mode) {
@@ -226,28 +260,20 @@ function getLookupEntry(accountId, mode) {
   return store[accountId]?.[mode] || null;
 }
 
-function updateCachedDialogsDatalist(items) {
-  const datalist = $("cached-dialogs-list");
-  if (!datalist) return;
-  datalist.replaceChildren();
-  const seen = new Set();
-  for (const item of items || []) {
-    if (seen.has(item.id)) continue;
-    seen.add(item.id);
-    const opt = document.createElement("option");
-    opt.value = String(item.id);
-    opt.label = item.name ? `${item.name} (${item.id})` : String(item.id);
-    datalist.append(opt);
+function clearBrowserCaches() {
+  aiModelsMem.clear();
+  currentLookupView = null;
+  entityDirCache = {};
+  try {
+    sessionStorage.removeItem(STORAGE_KEYS.lookup);
+    sessionStorage.removeItem(STORAGE_KEYS.aiModels);
+    sessionStorage.removeItem(STORAGE_KEYS.entityDir);
+  } catch {
+    /* ignore */
   }
-}
-
-function restoreDatalistFromSession() {
-  const store = getLookupStore();
-  const merged = [];
-  for (const acc of Object.values(store)) {
-    if (acc?.dialogs?.items) merged.push(...acc.dialogs.items);
-  }
-  updateCachedDialogsDatalist(merged);
+  if ($("lookup-results-panel")) $("lookup-results-panel").hidden = true;
+  if ($("lookup-cache-badge")) $("lookup-cache-badge").hidden = true;
+  if ($("ai-models-cache-badge")) $("ai-models-cache-badge").hidden = true;
 }
 
 /* ---------- Toast ---------- */
@@ -281,7 +307,7 @@ function toast(message, variant = "info") {
   while (stack.children.length > 4) {
     stack.firstElementChild.remove();
   }
-  const timer = window.setTimeout(dismiss, type === "error" ? 9000 : 5200);
+  const timer = window.setTimeout(dismiss, type === "error" ? 9000 : 5000);
 }
 
 /* ---------- Accessible Modal ---------- */
@@ -292,6 +318,7 @@ function closeModal(value) {
   const backdrop = $("modal-backdrop");
   if (backdrop.hidden) return;
   backdrop.hidden = true;
+  $("modal-dialog").classList.remove("is-picker");
   $("modal-body").replaceChildren();
   $("modal-footer").replaceChildren();
   const resolver = activeModalResolver;
@@ -308,36 +335,50 @@ $("modal-backdrop").addEventListener("click", (event) => {
   if (event.target === $("modal-backdrop")) closeModal(null);
 });
 
-function openModal({ title, bodyNodes, confirmText = "确认", cancelText = "取消", danger = false, onConfirm }) {
+function openModal({
+  title,
+  bodyNodes,
+  confirmText = "确认",
+  cancelText = "取消",
+  danger = false,
+  wide = false,
+  hideFooter = false,
+  onConfirm,
+}) {
   previousFocus = document.activeElement;
   $("modal-title").textContent = title;
+  $("modal-dialog").classList.toggle("is-picker", Boolean(wide));
   const body = $("modal-body");
   body.replaceChildren(...bodyNodes);
   const footer = $("modal-footer");
   footer.replaceChildren();
+  footer.hidden = Boolean(hideFooter);
 
   return new Promise((resolve) => {
     activeModalResolver = resolve;
-    const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.className = "btn-secondary";
-    cancelBtn.textContent = cancelText;
-    cancelBtn.addEventListener("click", () => closeModal(null));
+    if (!hideFooter) {
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "btn-secondary";
+      cancelBtn.textContent = cancelText;
+      cancelBtn.addEventListener("click", () => closeModal(null));
 
-    const confirmBtn = document.createElement("button");
-    confirmBtn.type = "button";
-    confirmBtn.className = danger ? "btn-danger" : "btn-primary";
-    confirmBtn.textContent = confirmText;
-    confirmBtn.addEventListener("click", () => {
-      const value = onConfirm ? onConfirm() : true;
-      if (value === undefined) return;
-      closeModal(value);
-    });
+      const confirmBtn = document.createElement("button");
+      confirmBtn.type = "button";
+      confirmBtn.id = "modal-confirm-btn";
+      confirmBtn.className = danger ? "btn-danger" : "btn-primary";
+      confirmBtn.textContent = confirmText;
+      confirmBtn.addEventListener("click", () => {
+        const value = onConfirm ? onConfirm() : true;
+        if (value === undefined) return;
+        closeModal(value);
+      });
 
-    footer.append(cancelBtn, confirmBtn);
+      footer.append(cancelBtn, confirmBtn);
+    }
     $("modal-backdrop").hidden = false;
-    const focusable = body.querySelector("input, select") || confirmBtn;
-    focusable.focus();
+    const focusable = body.querySelector("input, select") || footer.querySelector("#modal-confirm-btn");
+    focusable?.focus();
   });
 }
 
@@ -379,10 +420,9 @@ function modalPrompt(title, labelText, { defaultValue = "", placeholder = "", co
   });
 }
 
-function modalPickGroup(userItem) {
-  const groups = state?.config?.groups || [];
-  if (!groups.length) {
-    toast("还没有配置任何监控群组，请先添加监控群组。", "error");
+function modalPickGroupForUser(userItem) {
+  if (!draftGroups.length) {
+    toast("还没有监控群组，请先添加监控群组。", "error");
     return Promise.resolve(null);
   }
   const desc = document.createElement("p");
@@ -390,18 +430,18 @@ function modalPickGroup(userItem) {
   const label = document.createElement("label");
   label.textContent = "选择监控群组";
   const select = document.createElement("select");
-  for (const g of groups) {
+  draftGroups.forEach((g, idx) => {
     const opt = document.createElement("option");
-    opt.value = String(g.id);
-    opt.textContent = `${g.name || "未命名群组"} (${g.id})`;
+    opt.value = String(idx);
+    opt.textContent = `${g.name || "未命名群组"} (${g.id || "未填 ID"})`;
     select.append(opt);
-  }
+  });
   label.append(select);
   return openModal({
     title: "添加到群组关注用户",
     bodyNodes: [desc, label],
     confirmText: "添加关注",
-    onConfirm: () => select.value,
+    onConfirm: () => Number(select.value),
   });
 }
 
@@ -459,8 +499,7 @@ async function copyText(text, label = "内容") {
   } catch {
     const area = document.createElement("textarea");
     area.value = String(text);
-    area.style.position = "fixed";
-    area.style.opacity = "0";
+    area.className = "state-input";
     document.body.append(area);
     area.select();
     document.execCommand("copy");
@@ -473,6 +512,58 @@ function fields(form) {
   return Object.fromEntries(new FormData(form));
 }
 
+function integer(value, label) {
+  if (!/^-?\d+$/.test(String(value).trim())) throw Error(`${label}需要填写整数`);
+  const result = Number(String(value).trim());
+  if (!Number.isSafeInteger(result)) throw Error(`${label}超出支持范围`);
+  return result;
+}
+
+function parseIntList(raw, label) {
+  const items = String(raw || "")
+    .replaceAll("，", ",")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => integer(s, label));
+  return [...new Set(items)];
+}
+
+function parseStringList(raw) {
+  return String(raw || "")
+    .replaceAll("，", ",")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function accountNameById(accountId) {
+  const accounts = state?.config?.accounts || [{ id: "default", name: "默认账号" }];
+  return accounts.find((a) => a.id === (accountId || "default"))?.name || accountId || "默认账号";
+}
+
+function getAccounts() {
+  return state?.config?.accounts || [{ id: "default", name: "默认账号" }];
+}
+
+function setCachePill(el, cacheStatus, cachedAt) {
+  if (!el) return;
+  if (!cacheStatus && !cachedAt) {
+    el.hidden = true;
+    return;
+  }
+  const timeText = cachedAt ? ` · ${formatTime(cachedAt)}` : "";
+  if (cacheStatus === "HIT") {
+    el.textContent = `来自缓存${timeText}`;
+    el.classList.remove("is-live");
+  } else {
+    el.textContent = `实时拉取${timeText}`;
+    el.classList.add("is-live");
+  }
+  el.hidden = false;
+}
+
+/* ---------- Switch Toggle Helpers ---------- */
 function syncStateToggle(input) {
   const key = input.name || input.dataset.key;
   const button = input.parentElement?.querySelector(`[data-toggle-for="${key}"]`);
@@ -517,6 +608,25 @@ function addStateToggle(input) {
   });
   syncStateToggle(input);
   return button;
+}
+
+function makeSwitchLabel(text, checked, key, help = "") {
+  const label = document.createElement("label");
+  label.className = "check";
+  const span = document.createElement("span");
+  span.textContent = text;
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.dataset.key = key;
+  input.checked = Boolean(checked);
+  label.append(span, input);
+  addStateToggle(input);
+  if (help) {
+    const small = document.createElement("small");
+    small.textContent = help;
+    label.append(small);
+  }
+  return { label, input };
 }
 
 function fill(id, data) {
@@ -564,13 +674,6 @@ function bindButton(id, handler) {
       button.disabled = false;
     }
   });
-}
-
-function integer(value, label) {
-  if (!/^-?\d+$/.test(String(value))) throw Error(`${label}需要填写数字`);
-  const result = Number(value);
-  if (!Number.isSafeInteger(result)) throw Error(`${label}超出支持范围`);
-  return result;
 }
 
 /* ---------- Navigation & Mobile Drawer ---------- */
@@ -646,7 +749,6 @@ function navigate(page, { pushHash = true } = {}) {
   });
   $("page-title").textContent = PAGE_TITLES[page];
   $("page-summary").textContent = PAGE_SUMMARIES[page] || "";
-  $("global-notice").hidden = page !== "overview";
   setMenuOpen(false);
   syncDirtyBar();
 
@@ -716,6 +818,642 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+/* ---------- Inline Entity Pickers (Group Picker & Member Picker) ---------- */
+async function fetchDialogsData(accountId, refresh = false) {
+  if (!refresh) {
+    const cached = getLookupEntry(accountId, "dialogs");
+    if (cached?.items) {
+      return { items: cached.items, cache: cached.cache || "HIT", cachedAt: cached.cachedAt };
+    }
+  }
+  const { data, cache, cachedAt } = await apiWithMeta("telegram/dialogs", {
+    account_id: accountId,
+    refresh,
+  });
+  const items = data.items || [];
+  const entry = {
+    mode: "dialogs",
+    itemKind: "group",
+    accountId,
+    title: "账号已加入的群组 / 频道",
+    items,
+    cache: cache || "MISS",
+    cachedAt: cachedAt || Date.now(),
+  };
+  saveLookupEntry(accountId, "dialogs", entry);
+  return { items, cache: entry.cache, cachedAt: entry.cachedAt };
+}
+
+async function fetchMembersData(accountId, chatId, refresh = false) {
+  const numId = integer(chatId, "群组 ID");
+  if (!refresh) {
+    const cached = getLookupEntry(accountId, `members:${numId}`);
+    if (cached?.items) {
+      return { items: cached.items, cache: cached.cache || "HIT", cachedAt: cached.cachedAt };
+    }
+  }
+  const { data, cache, cachedAt } = await apiWithMeta("telegram/members", {
+    account_id: accountId,
+    chat_id: numId,
+    refresh,
+  });
+  const items = data.items || [];
+  const entry = {
+    mode: "members",
+    itemKind: "user",
+    accountId,
+    chatId: numId,
+    title: `群组 ${numId} 的成员列表（前 200 位）`,
+    items,
+    cache: cache || "MISS",
+    cachedAt: cachedAt || Date.now(),
+  };
+  saveLookupEntry(accountId, `members:${numId}`, entry);
+  return { items, cache: entry.cache, cachedAt: entry.cachedAt };
+}
+
+/**
+ * Reusable Group Picker Modal
+ * mode: "single" -> clicking an item resolves immediately with { accountId, item }
+ * mode: "multi"  -> checkboxes + confirm button resolves with { accountId, items }
+ */
+function openGroupPicker({
+  accountId = "default",
+  mode = "single",
+  initialSelectedIds = [],
+  existingGroupIds = [],
+  allowAccountSwitch = true,
+  title = "选择群组 / 频道",
+  confirmLabel = "添加所选",
+}) {
+  let activeAccountId = accountId || "default";
+  let activeTab = "dialogs";
+  let loadedItems = [];
+  const selectedMap = new Map();
+  for (const id of initialSelectedIds) {
+    const known = lookupEntity(activeAccountId, "group", id);
+    selectedMap.set(String(id), known || { id: Number(id) || id, name: "" });
+  }
+  const existingSet = new Set(existingGroupIds.map((x) => String(x)));
+
+  const wrap = document.createElement("div");
+  wrap.className = "form-stack";
+
+  // Top bar: account selector + mode tabs + cache pill
+  const topBar = document.createElement("div");
+  topBar.className = "picker-top-bar";
+
+  const tabBar = document.createElement("div");
+  tabBar.className = "segmented";
+  const btnTabDialogs = document.createElement("button");
+  btnTabDialogs.type = "button";
+  btnTabDialogs.className = "is-active";
+  btnTabDialogs.textContent = "已加入群组";
+  const btnTabResolve = document.createElement("button");
+  btnTabResolve.type = "button";
+  btnTabResolve.textContent = "链接 / @用户名";
+  tabBar.append(btnTabDialogs, btnTabResolve);
+
+  const accWrap = document.createElement("div");
+  accWrap.className = "picker-account-wrap";
+  const accSel = document.createElement("select");
+  for (const acc of getAccounts()) {
+    const opt = document.createElement("option");
+    opt.value = acc.id;
+    opt.textContent = acc.name;
+    accSel.append(opt);
+  }
+  accSel.value = activeAccountId;
+  accSel.disabled = !allowAccountSwitch;
+
+  const cacheBadge = document.createElement("span");
+  cacheBadge.className = "cache-pill";
+  cacheBadge.hidden = true;
+  accWrap.append(accSel, cacheBadge);
+  topBar.append(tabBar, accWrap);
+
+  // Dialogs pane
+  const dialogsPane = document.createElement("div");
+  dialogsPane.className = "form-stack";
+
+  const searchRow = document.createElement("div");
+  searchRow.className = "picker-search-row";
+  const searchInput = document.createElement("input");
+  searchInput.type = "search";
+  searchInput.placeholder = "搜索群名称或数字 ID…";
+  const refreshBtn = document.createElement("button");
+  refreshBtn.type = "button";
+  refreshBtn.className = "btn-secondary btn-sm";
+  refreshBtn.textContent = "实时刷新";
+  searchRow.append(searchInput, refreshBtn);
+
+  const listEl = document.createElement("div");
+  listEl.className = "picker-list";
+  dialogsPane.append(searchRow, listEl);
+
+  // Resolve pane
+  const resolvePane = document.createElement("div");
+  resolvePane.className = "picker-resolve-box";
+  resolvePane.hidden = true;
+  const resolveLabel = document.createElement("label");
+  resolveLabel.textContent = "公开群组链接或 @用户名";
+  const resolveRow = document.createElement("div");
+  resolveRow.className = "field-action";
+  const resolveInput = document.createElement("input");
+  resolveInput.placeholder = "https://t.me/example 或 @example";
+  const resolveBtn = document.createElement("button");
+  resolveBtn.type = "button";
+  resolveBtn.className = "btn-primary btn-sm";
+  resolveBtn.textContent = "解析群组";
+  resolveRow.append(resolveInput, resolveBtn);
+  resolveLabel.append(resolveRow);
+  const resolveHint = document.createElement("small");
+  resolveHint.textContent = "私密邀请链接（+xxx）无法直接解析，请先在 Telegram 加入该群后再在「已加入群组」中选取。";
+  const resolveResultBox = document.createElement("div");
+  resolveResultBox.hidden = true;
+  resolvePane.append(resolveLabel, resolveHint, resolveResultBox);
+
+  wrap.append(topBar, dialogsPane, resolvePane);
+
+  const syncConfirmText = () => {
+    const confirmBtn = $("modal-confirm-btn");
+    if (confirmBtn && mode === "multi") {
+      confirmBtn.textContent = `${confirmLabel} (${selectedMap.size})`;
+    }
+  };
+
+  const renderDialogsList = () => {
+    const q = searchInput.value.trim().toLowerCase();
+    const filtered = loadedItems.filter((item) => {
+      if (!q) return true;
+      return `${item.name || ""} ${item.id}`.toLowerCase().includes(q);
+    });
+    listEl.replaceChildren();
+    if (!filtered.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = q ? "没有匹配的群组。" : "该账号暂无已加入的群组或频道。";
+      listEl.append(empty);
+      return;
+    }
+    for (const item of filtered) {
+      const idStr = String(item.id);
+      const isSelected = selectedMap.has(idStr);
+      const isExisting = existingSet.has(idStr);
+      const row = document.createElement("div");
+      row.className = `picker-row${isSelected ? " is-selected" : ""}`;
+
+      if (mode === "multi") {
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = isSelected;
+        row.append(cb);
+      }
+
+      const main = document.createElement("div");
+      main.className = "picker-row-main";
+      const rowTitle = document.createElement("div");
+      rowTitle.className = "picker-row-title";
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = item.name || "（无名称群组）";
+      rowTitle.append(nameSpan);
+      if (isExisting) {
+        const tag = document.createElement("span");
+        tag.className = "badge-chip ok";
+        tag.textContent = "已添加";
+        rowTitle.append(tag);
+      }
+      const sub = document.createElement("div");
+      sub.className = "picker-row-sub";
+      const idChip = document.createElement("span");
+      idChip.className = "mono-id";
+      idChip.textContent = idStr;
+      sub.append(idChip);
+      main.append(rowTitle, sub);
+      row.append(main);
+
+      if (mode === "single") {
+        const pickTag = document.createElement("span");
+        pickTag.className = "btn-soft btn-xs";
+        pickTag.textContent = "选择";
+        row.append(pickTag);
+        row.addEventListener("click", () => {
+          closeModal({ accountId: activeAccountId, item });
+        });
+      } else {
+        row.addEventListener("click", (e) => {
+          const cb = row.querySelector("input[type=checkbox]");
+          if (e.target !== cb) cb.checked = !cb.checked;
+          if (cb.checked) selectedMap.set(idStr, item);
+          else selectedMap.delete(idStr);
+          row.classList.toggle("is-selected", cb.checked);
+          syncConfirmText();
+        });
+      }
+      listEl.append(row);
+    }
+  };
+
+  const loadDialogs = async (refresh = false) => {
+    refreshBtn.disabled = true;
+    listEl.replaceChildren(
+      Object.assign(document.createElement("div"), {
+        className: "empty-state",
+        textContent: refresh ? "正在连接 Telegram 刷新群组列表…" : "正在读取群组列表…",
+      })
+    );
+    try {
+      const res = await fetchDialogsData(activeAccountId, refresh);
+      loadedItems = res.items;
+      setCachePill(cacheBadge, res.cache, res.cachedAt);
+      renderDialogsList();
+    } catch (error) {
+      listEl.replaceChildren(
+        Object.assign(document.createElement("div"), {
+          className: "empty-state",
+          textContent: error.message || "读取失败，请先确认账号已登录且应用凭据已保存。",
+        })
+      );
+    } finally {
+      refreshBtn.disabled = false;
+    }
+  };
+
+  btnTabDialogs.addEventListener("click", () => {
+    activeTab = "dialogs";
+    btnTabDialogs.classList.add("is-active");
+    btnTabResolve.classList.remove("is-active");
+    dialogsPane.hidden = false;
+    resolvePane.hidden = true;
+  });
+
+  btnTabResolve.addEventListener("click", () => {
+    activeTab = "resolve";
+    btnTabResolve.classList.add("is-active");
+    btnTabDialogs.classList.remove("is-active");
+    dialogsPane.hidden = true;
+    resolvePane.hidden = false;
+    resolveInput.focus();
+  });
+
+  accSel.addEventListener("change", () => {
+    activeAccountId = accSel.value || "default";
+    if (activeTab === "dialogs") loadDialogs(false);
+  });
+
+  searchInput.addEventListener("input", renderDialogsList);
+  refreshBtn.addEventListener("click", () => loadDialogs(true));
+
+  const runResolve = async () => {
+    const ref = resolveInput.value.trim();
+    if (!ref) return;
+    resolveBtn.disabled = true;
+    try {
+      const { data: result, cache } = await apiWithMeta("telegram/resolve", {
+        account_id: activeAccountId,
+        kind: "group",
+        reference: ref,
+      });
+      indexEntities(activeAccountId, "group", [result]);
+      resolveResultBox.hidden = false;
+      resolveResultBox.className = "picker-resolve-result";
+      const info = document.createElement("div");
+      const b = document.createElement("strong");
+      b.textContent = result.name || "（无名称群组）";
+      const meta = document.createElement("small");
+      meta.textContent = `${result.id}${result.username ? ` · @${result.username}` : ""}${cache === "HIT" ? " · 来自缓存" : ""}`;
+      info.append(b, meta);
+
+      const useBtn = document.createElement("button");
+      useBtn.type = "button";
+      useBtn.className = "btn-primary btn-sm";
+      useBtn.textContent = mode === "single" ? "使用此群组" : "加入已选";
+      useBtn.addEventListener("click", () => {
+        if (mode === "single") {
+          closeModal({ accountId: activeAccountId, item: result });
+        } else {
+          selectedMap.set(String(result.id), result);
+          syncConfirmText();
+          toast(`已将「${result.name || result.id}」加入待添加列表`, "success");
+        }
+      });
+      resolveResultBox.replaceChildren(info, useBtn);
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      resolveBtn.disabled = false;
+    }
+  };
+  resolveBtn.addEventListener("click", runResolve);
+  resolveInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      runResolve();
+    }
+  });
+
+  const promise = openModal({
+    title,
+    bodyNodes: [wrap],
+    wide: true,
+    hideFooter: mode === "single",
+    confirmText: `${confirmLabel} (${selectedMap.size})`,
+    onConfirm: () => ({
+      accountId: activeAccountId,
+      items: [...selectedMap.values()],
+    }),
+  });
+  loadDialogs(false);
+  return promise;
+}
+
+/**
+ * Reusable Member Picker Modal
+ * mode: "multi" -> checkboxes for watch_users; "single" -> 1-click pick for responder_id
+ */
+function openMemberPicker({
+  accountId = "default",
+  chatId = "",
+  mode = "multi",
+  existingIds = [],
+  title = "从群成员选取",
+  confirmLabel = "添加所选成员",
+}) {
+  const activeAccountId = accountId || "default";
+  const hasValidChatId = /^-?\d+$/.test(String(chatId || "").trim());
+  let activeTab = hasValidChatId ? "members" : "resolve";
+  let loadedItems = [];
+  const selectedMap = new Map();
+  const existingSet = new Set(existingIds.map((x) => String(x)));
+
+  const wrap = document.createElement("div");
+  wrap.className = "form-stack";
+
+  const topBar = document.createElement("div");
+  topBar.className = "picker-top-bar";
+
+  const tabBar = document.createElement("div");
+  tabBar.className = "segmented";
+  const btnTabMembers = document.createElement("button");
+  btnTabMembers.type = "button";
+  btnTabMembers.className = activeTab === "members" ? "is-active" : "";
+  btnTabMembers.textContent = "群成员列表 (前200位)";
+  const btnTabResolve = document.createElement("button");
+  btnTabResolve.type = "button";
+  btnTabResolve.className = activeTab === "resolve" ? "is-active" : "";
+  btnTabResolve.textContent = "通过 @用户名 解析";
+  tabBar.append(btnTabMembers, btnTabResolve);
+
+  const cacheBadge = document.createElement("span");
+  cacheBadge.className = "cache-pill";
+  cacheBadge.hidden = true;
+  topBar.append(tabBar, cacheBadge);
+
+  // Members pane
+  const membersPane = document.createElement("div");
+  membersPane.className = "form-stack";
+  membersPane.hidden = activeTab !== "members";
+
+  const searchRow = document.createElement("div");
+  searchRow.className = "picker-search-row";
+  const searchInput = document.createElement("input");
+  searchInput.type = "search";
+  searchInput.placeholder = "搜索成员昵称、@用户名或 ID…";
+  const refreshBtn = document.createElement("button");
+  refreshBtn.type = "button";
+  refreshBtn.className = "btn-secondary btn-sm";
+  refreshBtn.textContent = "实时刷新";
+  searchRow.append(searchInput, refreshBtn);
+
+  const listEl = document.createElement("div");
+  listEl.className = "picker-list";
+  membersPane.append(searchRow, listEl);
+
+  // Resolve pane
+  const resolvePane = document.createElement("div");
+  resolvePane.className = "picker-resolve-box";
+  resolvePane.hidden = activeTab !== "resolve";
+  const resolveLabel = document.createElement("label");
+  resolveLabel.textContent = "输入用户或机器人的 @用户名 / t.me 链接";
+  const resolveRow = document.createElement("div");
+  resolveRow.className = "field-action";
+  const resolveInput = document.createElement("input");
+  resolveInput.placeholder = "@username 或 https://t.me/username";
+  const resolveBtn = document.createElement("button");
+  resolveBtn.type = "button";
+  resolveBtn.className = "btn-primary btn-sm";
+  resolveBtn.textContent = "解析用户";
+  resolveRow.append(resolveInput, resolveBtn);
+  resolveLabel.append(resolveRow);
+  const resolveResultBox = document.createElement("div");
+  resolveResultBox.hidden = true;
+  resolvePane.append(resolveLabel, resolveResultBox);
+
+  wrap.append(topBar, membersPane, resolvePane);
+
+  const syncConfirmText = () => {
+    const confirmBtn = $("modal-confirm-btn");
+    if (confirmBtn && mode === "multi") {
+      confirmBtn.textContent = `${confirmLabel} (${selectedMap.size})`;
+    }
+  };
+
+  const renderMembersList = () => {
+    const q = searchInput.value.trim().toLowerCase();
+    const filtered = loadedItems.filter((item) => {
+      if (!q) return true;
+      return `${item.name || ""} ${item.username || ""} ${item.id}`.toLowerCase().includes(q);
+    });
+    listEl.replaceChildren();
+    if (!filtered.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = q ? "没有匹配的成员。" : "暂无可显示的群成员（部分大群可能隐藏了成员列表，可改用「通过 @用户名 解析」）。";
+      listEl.append(empty);
+      return;
+    }
+    for (const item of filtered) {
+      const idStr = String(item.id);
+      const isSelected = selectedMap.has(idStr);
+      const isExisting = existingSet.has(idStr);
+      const row = document.createElement("div");
+      row.className = `picker-row${isSelected ? " is-selected" : ""}`;
+
+      if (mode === "multi") {
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = isSelected;
+        row.append(cb);
+      }
+
+      const main = document.createElement("div");
+      main.className = "picker-row-main";
+      const rowTitle = document.createElement("div");
+      rowTitle.className = "picker-row-title";
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = item.name || "（未设置昵称）";
+      rowTitle.append(nameSpan);
+      if (item.username) {
+        const uTag = document.createElement("span");
+        uTag.className = "badge-chip neutral";
+        uTag.textContent = `@${item.username}`;
+        rowTitle.append(uTag);
+      }
+      if (isExisting) {
+        const exTag = document.createElement("span");
+        exTag.className = "badge-chip ok";
+        exTag.textContent = "已关注";
+        rowTitle.append(exTag);
+      }
+      const sub = document.createElement("div");
+      sub.className = "picker-row-sub";
+      const idChip = document.createElement("span");
+      idChip.className = "mono-id";
+      idChip.textContent = idStr;
+      sub.append(idChip);
+      main.append(rowTitle, sub);
+      row.append(main);
+
+      if (mode === "single") {
+        const pickTag = document.createElement("span");
+        pickTag.className = "btn-soft btn-xs";
+        pickTag.textContent = "选择";
+        row.append(pickTag);
+        row.addEventListener("click", () => closeModal({ item }));
+      } else {
+        row.addEventListener("click", (e) => {
+          const cb = row.querySelector("input[type=checkbox]");
+          if (e.target !== cb) cb.checked = !cb.checked;
+          if (cb.checked) selectedMap.set(idStr, item);
+          else selectedMap.delete(idStr);
+          row.classList.toggle("is-selected", cb.checked);
+          syncConfirmText();
+        });
+      }
+      listEl.append(row);
+    }
+  };
+
+  const loadMembers = async (refresh = false) => {
+    if (!hasValidChatId) {
+      listEl.replaceChildren(
+        Object.assign(document.createElement("div"), {
+          className: "empty-state",
+          textContent: "当前未填写有效的群组数字 ID，请先选择群组或切换到「通过 @用户名 解析」。",
+        })
+      );
+      return;
+    }
+    refreshBtn.disabled = true;
+    listEl.replaceChildren(
+      Object.assign(document.createElement("div"), {
+        className: "empty-state",
+        textContent: refresh ? "正在刷新群成员列表…" : "正在读取群成员…",
+      })
+    );
+    try {
+      const res = await fetchMembersData(activeAccountId, chatId, refresh);
+      loadedItems = res.items;
+      setCachePill(cacheBadge, res.cache, res.cachedAt);
+      renderMembersList();
+    } catch (error) {
+      listEl.replaceChildren(
+        Object.assign(document.createElement("div"), {
+          className: "empty-state",
+          textContent: error.message || "读取成员失败，请确认账号已在群内。",
+        })
+      );
+    } finally {
+      refreshBtn.disabled = false;
+    }
+  };
+
+  btnTabMembers.addEventListener("click", () => {
+    activeTab = "members";
+    btnTabMembers.classList.add("is-active");
+    btnTabResolve.classList.remove("is-active");
+    membersPane.hidden = false;
+    resolvePane.hidden = true;
+    if (!loadedItems.length) loadMembers(false);
+  });
+
+  btnTabResolve.addEventListener("click", () => {
+    activeTab = "resolve";
+    btnTabResolve.classList.add("is-active");
+    btnTabMembers.classList.remove("is-active");
+    membersPane.hidden = true;
+    resolvePane.hidden = false;
+    resolveInput.focus();
+  });
+
+  searchInput.addEventListener("input", renderMembersList);
+  refreshBtn.addEventListener("click", () => loadMembers(true));
+
+  const runResolve = async () => {
+    const ref = resolveInput.value.trim();
+    if (!ref) return;
+    resolveBtn.disabled = true;
+    try {
+      const { data: result, cache } = await apiWithMeta("telegram/resolve", {
+        account_id: activeAccountId,
+        kind: "user",
+        reference: ref,
+      });
+      indexEntities(activeAccountId, "user", [result]);
+      resolveResultBox.hidden = false;
+      resolveResultBox.className = "picker-resolve-result";
+      const info = document.createElement("div");
+      const b = document.createElement("strong");
+      b.textContent = result.name || "（未设置昵称）";
+      const meta = document.createElement("small");
+      meta.textContent = `${result.id}${result.username ? ` · @${result.username}` : ""}${cache === "HIT" ? " · 来自缓存" : ""}`;
+      info.append(b, meta);
+
+      const useBtn = document.createElement("button");
+      useBtn.type = "button";
+      useBtn.className = "btn-primary btn-sm";
+      useBtn.textContent = mode === "single" ? "使用此用户" : "加入已选";
+      useBtn.addEventListener("click", () => {
+        if (mode === "single") {
+          closeModal({ item: result });
+        } else {
+          selectedMap.set(String(result.id), result);
+          syncConfirmText();
+          toast(`已将「${result.name || result.id}」加入待添加列表`, "success");
+        }
+      });
+      resolveResultBox.replaceChildren(info, useBtn);
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      resolveBtn.disabled = false;
+    }
+  };
+  resolveBtn.addEventListener("click", runResolve);
+  resolveInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      runResolve();
+    }
+  });
+
+  const promise = openModal({
+    title,
+    bodyNodes: [wrap],
+    wide: true,
+    hideFooter: mode === "single",
+    confirmText: `${confirmLabel} (${selectedMap.size})`,
+    onConfirm: () => ({
+      items: [...selectedMap.values()],
+    }),
+  });
+  if (hasValidChatId) loadMembers(false);
+  else {
+    listEl.replaceChildren();
+  }
+  return promise;
+}
+
 /* ---------- Overview Rendering ---------- */
 function renderReadiness() {
   const strip = $("readiness-strip");
@@ -742,7 +1480,7 @@ function renderReadiness() {
   strip.replaceChildren();
   const title = document.createElement("span");
   title.className = "readiness-label";
-  title.textContent = "配置进度：";
+  title.textContent = "配置检查：";
   strip.append(title);
 
   for (const check of checks) {
@@ -756,6 +1494,25 @@ function renderReadiness() {
     btn.append(dot, text);
     btn.addEventListener("click", () => navigate(check.page));
     strip.append(btn);
+  }
+}
+
+function renderOverviewAccounts() {
+  const container = $("overview-accounts");
+  if (!container) return;
+  const accounts = getAccounts();
+  container.replaceChildren();
+  for (const acc of accounts) {
+    const auth = Boolean(state.accounts?.find((item) => item.id === acc.id)?.authorized);
+    const row = document.createElement("div");
+    row.className = "mini-account-row";
+    const name = document.createElement("strong");
+    name.textContent = acc.name;
+    const chip = document.createElement("span");
+    chip.className = `badge-chip ${auth ? "ok" : "warn"}`;
+    chip.textContent = auth ? "已登录" : "未登录";
+    row.append(name, chip);
+    container.append(row);
   }
 }
 
@@ -806,6 +1563,1288 @@ function renderRuns() {
   }
 }
 
+/* ---------- Groups Master-Detail Workbench ---------- */
+function normalizeGroupDraft(raw = {}) {
+  const legacyFilter =
+    raw.report_filter_enabled === undefined &&
+    Boolean((raw.report_keywords || []).length || raw.report_images || raw.report_links);
+  return {
+    id: raw.id !== undefined && raw.id !== null ? String(raw.id) : "",
+    enabled: raw.enabled !== false,
+    account_id: raw.account_id || "default",
+    name: raw.name || "",
+    daily_summary: raw.daily_summary !== false,
+    notify_all: Boolean(raw.notify_all),
+    watch_users: Array.isArray(raw.watch_users) ? raw.watch_users.map((x) => Number(x)) : [],
+    report_filter_enabled: raw.report_filter_enabled === true || legacyFilter,
+    report_keywords: Array.isArray(raw.report_keywords) ? [...raw.report_keywords] : [],
+    report_match_mode: raw.report_match_mode === "all" ? "all" : "any",
+    report_images: Boolean(raw.report_images),
+    report_links: Boolean(raw.report_links),
+    report_coupon_codes: Boolean(raw.report_coupon_codes),
+  };
+}
+
+function serializeGroupPayload(draft) {
+  return {
+    id: integer(draft.id, "群组 ID"),
+    enabled: Boolean(draft.enabled),
+    account_id: String(draft.account_id || "default"),
+    name: String(draft.name || "").trim(),
+    daily_summary: Boolean(draft.daily_summary),
+    notify_all: Boolean(draft.notify_all),
+    watch_users: [...new Set((draft.watch_users || []).map((x) => integer(x, "关注用户 ID")))],
+    report_filter_enabled: Boolean(draft.report_filter_enabled),
+    report_keywords: (draft.report_keywords || []).map((s) => String(s).trim()).filter(Boolean),
+    report_match_mode: draft.report_match_mode === "all" ? "all" : "any",
+    report_images: Boolean(draft.report_images),
+    report_links: Boolean(draft.report_links),
+    report_coupon_codes: Boolean(draft.report_coupon_codes),
+  };
+}
+
+function renderGroupsWorkbench({ mobileShowDetail = false } = {}) {
+  const split = $("groups-workbench");
+  if (mobileShowDetail && selectedGroupIdx >= 0) {
+    split.classList.add("is-mobile-detail");
+  } else if (selectedGroupIdx < 0) {
+    split.classList.remove("is-mobile-detail");
+  }
+  renderGroupListPane();
+  renderGroupEditorPane();
+}
+
+function renderGroupListPane() {
+  const listEl = $("group-list");
+  listEl.replaceChildren();
+  const q = groupSearchQuery.trim().toLowerCase();
+
+  const matches = draftGroups
+    .map((g, idx) => ({ g, idx }))
+    .filter(({ g }) => {
+      if (groupStatusFilter === "enabled" && !g.enabled) return false;
+      if (groupStatusFilter === "disabled" && g.enabled) return false;
+      if (!q) return true;
+      const entity = g.id ? lookupEntity(g.account_id, "group", g.id) : null;
+      const hay = `${g.name || ""} ${entity?.name || ""} ${g.id || ""} ${(g.watch_users || []).join(" ")}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+  if (!draftGroups.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.textContent = "还没有监控群组，点击上方「＋ 从账号群组添加」立即开始。";
+    listEl.append(empty);
+    return;
+  }
+
+  if (!matches.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.textContent = "没有匹配当前筛选条件的群组。";
+    listEl.append(empty);
+    return;
+  }
+
+  for (const { g, idx } of matches) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `workbench-item${idx === selectedGroupIdx ? " is-selected" : ""}`;
+
+    const top = document.createElement("div");
+    top.className = "wb-item-top";
+    const dot = document.createElement("span");
+    dot.className = `wb-status-dot${g.enabled ? " is-on" : ""}`;
+    const title = document.createElement("span");
+    title.className = "wb-item-title";
+    const cachedGroup = g.id ? lookupEntity(g.account_id, "group", g.id) : null;
+    title.textContent = g.name || cachedGroup?.name || "未命名群组";
+    top.append(dot, title);
+
+    const meta = document.createElement("div");
+    meta.className = "wb-item-meta";
+    const idSpan = document.createElement("span");
+    idSpan.className = "mono-id";
+    idSpan.textContent = g.id || "未填 ID";
+    meta.append(idSpan);
+
+    const accTag = document.createElement("span");
+    accTag.className = "wb-tag";
+    accTag.textContent = accountNameById(g.account_id);
+    meta.append(accTag);
+
+    if (g.watch_users.length) {
+      const watchTag = document.createElement("span");
+      watchTag.className = "wb-tag";
+      watchTag.textContent = `关注 ${g.watch_users.length} 人`;
+      meta.append(watchTag);
+    }
+    if (g.report_filter_enabled) {
+      const fTag = document.createElement("span");
+      fTag.className = "wb-tag";
+      fTag.textContent = "筛选";
+      meta.append(fTag);
+    }
+    if (g.notify_all) {
+      const allTag = document.createElement("span");
+      allTag.className = "wb-tag";
+      allTag.textContent = "全群";
+      meta.append(allTag);
+    }
+
+    btn.append(top, meta);
+    btn.addEventListener("click", () => {
+      selectedGroupIdx = idx;
+      $("groups-workbench").classList.add("is-mobile-detail");
+      renderGroupListPane();
+      renderGroupEditorPane();
+    });
+    listEl.append(btn);
+  }
+}
+
+function renderGroupEditorPane() {
+  const mount = $("group-editor-mount");
+  mount.replaceChildren();
+
+  if (selectedGroupIdx < 0 || selectedGroupIdx >= draftGroups.length) {
+    const emptyWrap = document.createElement("div");
+    emptyWrap.className = "inspector-empty";
+    const box = document.createElement("div");
+    box.className = "inspector-empty-box";
+    const h3 = document.createElement("h3");
+    h3.textContent = draftGroups.length ? "在左侧选择一个群组进行编辑" : "开始添加你的第一个监控群组";
+    const p = document.createElement("p");
+    p.textContent = "支持直接从已登录账号读取群组列表并批量加入，无需在页面之间反复跳转。";
+    const actions = document.createElement("div");
+    actions.className = "form-actions";
+    const btnPick = document.createElement("button");
+    btnPick.type = "button";
+    btnPick.className = "btn-primary btn-sm";
+    btnPick.textContent = "＋ 从账号群组添加";
+    btnPick.addEventListener("click", () => $("add-group-from-dialogs").click());
+    const btnManual = document.createElement("button");
+    btnManual.type = "button";
+    btnManual.className = "btn-secondary btn-sm";
+    btnManual.textContent = "手动填写新建";
+    btnManual.addEventListener("click", () => $("add-group").click());
+    actions.append(btnPick, btnManual);
+    box.append(h3, p, actions);
+    emptyWrap.append(box);
+    mount.append(emptyWrap);
+    return;
+  }
+
+  const g = draftGroups[selectedGroupIdx];
+  const idx = selectedGroupIdx;
+
+  // Mobile back bar
+  const mobileBar = document.createElement("div");
+  mobileBar.className = "mobile-back-bar";
+  const backBtn = document.createElement("button");
+  backBtn.type = "button";
+  backBtn.className = "btn-ghost btn-sm";
+  backBtn.textContent = "← 返回群组列表";
+  backBtn.addEventListener("click", () => {
+    $("groups-workbench").classList.remove("is-mobile-detail");
+  });
+  mobileBar.append(backBtn);
+
+  const inspector = document.createElement("div");
+  inspector.className = "inspector";
+
+  // Header
+  const head = document.createElement("div");
+  head.className = "inspector-head";
+  const titleBlock = document.createElement("div");
+  titleBlock.className = "inspector-title-block";
+  const titleEl = document.createElement("h3");
+  const cachedGrp = g.id ? lookupEntity(g.account_id, "group", g.id) : null;
+  titleEl.textContent = g.name || cachedGrp?.name || "未命名群组";
+
+  const submeta = document.createElement("div");
+  submeta.className = "inspector-submeta";
+  const idBadge = document.createElement("span");
+  idBadge.className = "mono-id";
+  idBadge.textContent = g.id || "未填群 ID";
+  const accBadge = document.createElement("span");
+  accBadge.className = "badge-chip info";
+  accBadge.textContent = accountNameById(g.account_id);
+  submeta.append(idBadge, accBadge);
+  titleBlock.append(titleEl, submeta);
+
+  const headActions = document.createElement("div");
+  headActions.className = "inspector-head-actions";
+  const { label: enabledToggleLabel, input: enabledInput } = makeSwitchLabel("监控开关", g.enabled, "enabled");
+  enabledInput.addEventListener("change", () => {
+    g.enabled = enabledInput.checked;
+    markDirty("groups", true);
+    renderGroupListPane();
+  });
+  headActions.append(enabledToggleLabel);
+  head.append(titleBlock, headActions);
+
+  // Section A: Identity & Account
+  const secBase = document.createElement("div");
+  secBase.className = "inspector-section";
+  const secBaseHead = document.createElement("div");
+  secBaseHead.className = "inspector-section-head";
+  const secBaseTitle = document.createElement("h4");
+  secBaseTitle.textContent = "基础信息与群组绑定";
+  secBaseHead.append(secBaseTitle);
+
+  const baseGrid = document.createElement("div");
+  baseGrid.className = "form-grid";
+
+  const accLabel = document.createElement("label");
+  accLabel.textContent = "负责账号";
+  const accSel = document.createElement("select");
+  for (const acc of getAccounts()) {
+    const opt = document.createElement("option");
+    opt.value = acc.id;
+    opt.textContent = acc.name;
+    accSel.append(opt);
+  }
+  accSel.value = g.account_id || "default";
+  accSel.addEventListener("change", () => {
+    g.account_id = accSel.value;
+    accBadge.textContent = accountNameById(g.account_id);
+    markDirty("groups", true);
+    renderGroupListPane();
+  });
+  accLabel.append(accSel);
+
+  const nameLabel = document.createElement("label");
+  nameLabel.textContent = "备注名称";
+  const nameInput = document.createElement("input");
+  nameInput.dataset.field = "name";
+  nameInput.value = g.name;
+  nameInput.placeholder = "例如 核心交流群（选取群组时自动填入）";
+  nameInput.addEventListener("input", () => {
+    g.name = nameInput.value;
+    titleEl.textContent = g.name.trim() || "未命名群组";
+    markDirty("groups", true);
+    renderGroupListPane();
+  });
+  nameLabel.append(nameInput);
+
+  const idLabel = document.createElement("label");
+  idLabel.className = "span-2";
+  idLabel.textContent = "群组数字 ID";
+  const idRow = document.createElement("div");
+  idRow.className = "field-action";
+  const idInput = document.createElement("input");
+  idInput.dataset.field = "id";
+  idInput.value = g.id;
+  idInput.placeholder = "-1001234567890（也可点击右侧直接从群列表选取）";
+  const pickGroupBtn = document.createElement("button");
+  pickGroupBtn.type = "button";
+  pickGroupBtn.className = "btn-soft";
+  pickGroupBtn.textContent = "选择 / 更换群组";
+  const verifyGroupBtn = document.createElement("button");
+  verifyGroupBtn.type = "button";
+  verifyGroupBtn.className = "btn-secondary";
+  verifyGroupBtn.textContent = "核对";
+  idRow.append(idInput, pickGroupBtn, verifyGroupBtn);
+
+  const idHint = document.createElement("div");
+  idHint.className = "id-resolve-hint";
+  if (cachedGrp?.name) {
+    idHint.textContent = `已匹配群组：${cachedGrp.name}${cachedGrp.username ? ` (@${cachedGrp.username})` : ""}`;
+  }
+  idLabel.append(idRow, idHint);
+
+  idInput.addEventListener("input", () => {
+    g.id = idInput.value.trim();
+    idBadge.textContent = g.id || "未填群 ID";
+    markDirty("groups", true);
+    renderGroupListPane();
+  });
+
+  pickGroupBtn.addEventListener("click", async () => {
+    const picked = await openGroupPicker({
+      accountId: g.account_id,
+      mode: "single",
+      existingGroupIds: draftGroups.map((x) => x.id).filter(Boolean),
+      allowAccountSwitch: false,
+      title: `为监控项选择群组（${accountNameById(g.account_id)}）`,
+    });
+    if (!picked?.item) return;
+    g.id = String(picked.item.id);
+    idInput.value = g.id;
+    idBadge.textContent = g.id;
+    if (!g.name.trim() && picked.item.name) {
+      g.name = picked.item.name;
+      nameInput.value = g.name;
+      titleEl.textContent = g.name;
+    }
+    idHint.textContent = `已选择：${picked.item.name || picked.item.id}${picked.item.username ? ` (@${picked.item.username})` : ""}`;
+    markDirty("groups", true);
+    renderGroupListPane();
+  });
+
+  verifyGroupBtn.addEventListener("click", async () => {
+    if (!g.id.trim()) {
+      toast("请先填写群组 ID", "error");
+      return;
+    }
+    verifyGroupBtn.disabled = true;
+    idHint.textContent = "正在核对群组…";
+    try {
+      const { data, cache } = await apiWithMeta("telegram/identify", {
+        account_id: g.account_id,
+        kind: "group",
+        ids: [g.id.trim()],
+      });
+      indexEntities(g.account_id, "group", data.items || []);
+      const first = data.items?.[0];
+      if (!first) idHint.textContent = "未返回群组信息";
+      else if (first.error) idHint.textContent = `${first.id}：${first.error}`;
+      else {
+        idHint.textContent = `已确认：${first.name || "（无名称）"}${first.username ? ` (@${first.username})` : ""}${cache === "HIT" ? " · 来自缓存" : ""}`;
+        if (!g.name.trim() && first.name) {
+          g.name = first.name;
+          nameInput.value = g.name;
+          titleEl.textContent = g.name;
+          renderGroupListPane();
+        }
+      }
+    } catch (error) {
+      idHint.textContent = error.message;
+    } finally {
+      verifyGroupBtn.disabled = false;
+    }
+  });
+
+  baseGrid.append(accLabel, nameLabel, idLabel);
+  secBase.append(secBaseHead, baseGrid);
+
+  // Section B: Watch Users (Chips + Inline Member Picker + @username resolver)
+  const secWatch = document.createElement("div");
+  secWatch.className = "inspector-section";
+  const secWatchHead = document.createElement("div");
+  secWatchHead.className = "inspector-section-head";
+  const watchTitle = document.createElement("h4");
+  const syncWatchTitle = () => {
+    watchTitle.textContent = `关注用户 (${g.watch_users.length})`;
+  };
+  syncWatchTitle();
+
+  const watchHeaderActions = document.createElement("div");
+  watchHeaderActions.className = "inspector-section-actions";
+  const pickMembersBtn = document.createElement("button");
+  pickMembersBtn.type = "button";
+  pickMembersBtn.className = "btn-soft btn-sm";
+  pickMembersBtn.textContent = "从群成员选取";
+  const resolveAllBtn = document.createElement("button");
+  resolveAllBtn.type = "button";
+  resolveAllBtn.className = "btn-secondary btn-sm";
+  resolveAllBtn.textContent = "解析昵称";
+  watchHeaderActions.append(pickMembersBtn, resolveAllBtn);
+  secWatchHead.append(watchTitle, watchHeaderActions);
+
+  const chipCloud = document.createElement("div");
+  chipCloud.className = "chip-list";
+
+  const renderWatchChips = () => {
+    chipCloud.replaceChildren();
+    syncWatchTitle();
+    const hasUnresolved = g.watch_users.some((uid) => !lookupEntity(g.account_id, "user", uid));
+    resolveAllBtn.hidden = !g.watch_users.length || !hasUnresolved;
+
+    if (!g.watch_users.length) {
+      const empty = document.createElement("span");
+      empty.className = "chip-empty";
+      empty.textContent = "暂未指定关注用户，可点击右上角「从群成员选取」或在下方直接输入 ID / @用户名。";
+      chipCloud.append(empty);
+      return;
+    }
+
+    for (const uid of g.watch_users) {
+      const chip = document.createElement("span");
+      chip.className = "entity-chip";
+      const entity = lookupEntity(g.account_id, "user", uid);
+
+      const nameEl = document.createElement("span");
+      nameEl.className = "entity-chip-name";
+      nameEl.textContent = entity?.name || (entity?.username ? `@${entity.username}` : `用户 ${uid}`);
+
+      const idEl = document.createElement("span");
+      idEl.className = "entity-chip-id";
+      idEl.textContent = entity?.username ? `@${entity.username} · ${uid}` : String(uid);
+      idEl.title = "点击复制用户 ID";
+      idEl.addEventListener("click", () => copyText(uid, "用户 ID"));
+
+      const rmBtn = document.createElement("button");
+      rmBtn.type = "button";
+      rmBtn.className = "chip-remove";
+      rmBtn.setAttribute("aria-label", `移除关注用户 ${uid}`);
+      rmBtn.textContent = "×";
+      rmBtn.addEventListener("click", () => {
+        g.watch_users = g.watch_users.filter((x) => x !== uid);
+        markDirty("groups", true);
+        renderWatchChips();
+        renderGroupListPane();
+      });
+
+      chip.append(nameEl, idEl, rmBtn);
+      chipCloud.append(chip);
+    }
+  };
+
+  const quickAddRow = document.createElement("div");
+  quickAddRow.className = "quick-add-row";
+  const quickInput = document.createElement("input");
+  quickInput.placeholder = "输入数字 ID（支持逗号批量）或 @用户名 / t.me 链接，回车添加…";
+  const quickBtn = document.createElement("button");
+  quickBtn.type = "button";
+  quickBtn.className = "btn-secondary btn-sm";
+  quickBtn.textContent = "添加关注";
+  quickAddRow.append(quickInput, quickBtn);
+
+  const handleQuickAddUser = async () => {
+    const raw = quickInput.value.trim();
+    if (!raw) return;
+    // Check if @username or t.me link
+    if (raw.startsWith("@") || /t\.me\/|telegram\.me\//i.test(raw) || !/^[\d,\s，-]+$/.test(raw)) {
+      quickBtn.disabled = true;
+      try {
+        const { data: resolved, cache } = await apiWithMeta("telegram/resolve", {
+          account_id: g.account_id,
+          kind: "user",
+          reference: raw,
+        });
+        indexEntities(g.account_id, "user", [resolved]);
+        if (!g.watch_users.includes(resolved.id)) {
+          g.watch_users.push(resolved.id);
+          markDirty("groups", true);
+          renderWatchChips();
+          renderGroupListPane();
+        }
+        quickInput.value = "";
+        toast(
+          `已添加关注：${resolved.name || resolved.id} (${resolved.id})${cache === "HIT" ? " · 来自缓存" : ""}`,
+          "success"
+        );
+      } catch (error) {
+        toast(error.message, "error");
+      } finally {
+        quickBtn.disabled = false;
+      }
+      return;
+    }
+
+    // Numeric ID(s)
+    try {
+      const ids = parseIntList(raw, "关注用户 ID");
+      let added = 0;
+      for (const uid of ids) {
+        if (!g.watch_users.includes(uid)) {
+          g.watch_users.push(uid);
+          added += 1;
+        }
+      }
+      quickInput.value = "";
+      if (added) {
+        markDirty("groups", true);
+        renderWatchChips();
+        renderGroupListPane();
+        toast(`已添加 ${added} 位关注用户，点击保存配置生效。`, "success");
+      } else {
+        toast("这些用户已在关注列表中。", "info");
+      }
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  };
+
+  quickBtn.addEventListener("click", handleQuickAddUser);
+  quickInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      handleQuickAddUser();
+    }
+  });
+
+  pickMembersBtn.addEventListener("click", async () => {
+    const picked = await openMemberPicker({
+      accountId: g.account_id,
+      chatId: g.id,
+      mode: "multi",
+      existingIds: g.watch_users,
+      title: `从群成员添加关注用户（${g.name || g.id || "未选群组"}）`,
+      confirmLabel: "添加到关注",
+    });
+    if (!picked?.items?.length) return;
+    indexEntities(g.account_id, "user", picked.items);
+    let added = 0;
+    for (const item of picked.items) {
+      const uid = Number(item.id);
+      if (Number.isSafeInteger(uid) && !g.watch_users.includes(uid)) {
+        g.watch_users.push(uid);
+        added += 1;
+      }
+    }
+    if (added) {
+      markDirty("groups", true);
+      renderWatchChips();
+      renderGroupListPane();
+      toast(`已加入 ${added} 位关注用户`, "success");
+    }
+  });
+
+  resolveAllBtn.addEventListener("click", async () => {
+    const unresolved = g.watch_users
+      .filter((uid) => !lookupEntity(g.account_id, "user", uid))
+      .slice(0, 20)
+      .map(String);
+    if (!unresolved.length) return;
+    resolveAllBtn.disabled = true;
+    try {
+      const { data } = await apiWithMeta("telegram/identify", {
+        account_id: g.account_id,
+        kind: "user",
+        ids: unresolved,
+      });
+      indexEntities(g.account_id, "user", data.items || []);
+      renderWatchChips();
+      toast("已完成昵称解析", "success");
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      resolveAllBtn.disabled = false;
+    }
+  });
+
+  renderWatchChips();
+  secWatch.append(secWatchHead, chipCloud, quickAddRow);
+
+  // Section C: Delivery & Daily Summary
+  const secPolicy = document.createElement("div");
+  secPolicy.className = "inspector-section";
+  const secPolicyHead = document.createElement("div");
+  secPolicyHead.className = "inspector-section-head";
+  const secPolicyTitle = document.createElement("h4");
+  secPolicyTitle.textContent = "通知与日报策略";
+  secPolicyHead.append(secPolicyTitle);
+
+  const policyGrid = document.createElement("div");
+  policyGrid.className = "form-grid";
+  const { label: notifyAllLabel, input: notifyAllInput } = makeSwitchLabel(
+    "全群消息提醒",
+    g.notify_all,
+    "notify_all",
+    "开启后该群每条新消息都会实时推送。"
+  );
+  notifyAllInput.addEventListener("change", () => {
+    g.notify_all = notifyAllInput.checked;
+    markDirty("groups", true);
+    renderGroupListPane();
+  });
+  const { label: dailyLabel, input: dailyInput } = makeSwitchLabel(
+    "参与每日日报",
+    g.daily_summary,
+    "daily_summary",
+    "汇总前一自然日消息，由「关注-日报机器人」推送。"
+  );
+  dailyInput.addEventListener("change", () => {
+    g.daily_summary = dailyInput.checked;
+    markDirty("groups", true);
+  });
+  policyGrid.append(notifyAllLabel, dailyLabel);
+  secPolicy.append(secPolicyHead, policyGrid);
+
+  // Section D: Custom Bot Filtering
+  const secFilter = document.createElement("div");
+  secFilter.className = `inspector-section${g.report_filter_enabled ? "" : " is-muted"}`;
+  const secFilterHead = document.createElement("div");
+  secFilterHead.className = "inspector-section-head";
+  const secFilterTitle = document.createElement("h4");
+  secFilterTitle.textContent = "自定义机器人筛选分流";
+  const { label: filterEnableLabel, input: filterEnableInput } = makeSwitchLabel(
+    "启用筛选分流",
+    g.report_filter_enabled,
+    "report_filter_enabled"
+  );
+  secFilterHead.append(secFilterTitle, filterEnableLabel);
+
+  const filterNote = document.createElement("small");
+  filterNote.textContent =
+    "关闭时关注用户的每条消息由「关注-日报机器人」推送；开启后仅命中下方规则（多条件为“或”关系）的消息由「自定义机器人」推送并附带原消息。";
+
+  const filterFields = document.createElement("div");
+  filterFields.className = "form-grid";
+  filterFields.hidden = !g.report_filter_enabled;
+
+  const kwLabel = document.createElement("label");
+  kwLabel.textContent = "筛选关键词（逗号分隔）";
+  const kwInput = document.createElement("input");
+  kwInput.value = g.report_keywords.join(", ");
+  kwInput.placeholder = "例如 公告, 上线, 抽奖";
+  kwInput.addEventListener("input", () => {
+    g.report_keywords = parseStringList(kwInput.value);
+    markDirty("groups", true);
+  });
+  kwLabel.append(kwInput);
+
+  const modeLabel = document.createElement("label");
+  modeLabel.textContent = "关键词匹配方式";
+  const modeSel = document.createElement("select");
+  for (const [val, txt] of [
+    ["any", "命中任一关键词 (any)"],
+    ["all", "同时包含全部关键词 (all)"],
+  ]) {
+    const o = document.createElement("option");
+    o.value = val;
+    o.textContent = txt;
+    modeSel.append(o);
+  }
+  modeSel.value = g.report_match_mode || "any";
+  modeSel.addEventListener("change", () => {
+    g.report_match_mode = modeSel.value;
+    markDirty("groups", true);
+  });
+  modeLabel.append(modeSel);
+
+  const toggleRow = document.createElement("div");
+  toggleRow.className = "toggle-pills-row span-2";
+  const { label: imgLabel, input: imgInput } = makeSwitchLabel("命中图片消息", g.report_images, "report_images");
+  const { label: linkLabel, input: linkInput } = makeSwitchLabel("命中链接消息", g.report_links, "report_links");
+  const { label: couponLabel, input: couponInput } = makeSwitchLabel(
+    "命中优惠码消息",
+    g.report_coupon_codes,
+    "report_coupon_codes"
+  );
+  imgInput.addEventListener("change", () => {
+    g.report_images = imgInput.checked;
+    markDirty("groups", true);
+  });
+  linkInput.addEventListener("change", () => {
+    g.report_links = linkInput.checked;
+    markDirty("groups", true);
+  });
+  couponInput.addEventListener("change", () => {
+    g.report_coupon_codes = couponInput.checked;
+    markDirty("groups", true);
+  });
+  toggleRow.append(imgLabel, linkLabel, couponLabel);
+  filterFields.append(kwLabel, modeLabel, toggleRow);
+
+  filterEnableInput.addEventListener("change", () => {
+    g.report_filter_enabled = filterEnableInput.checked;
+    filterFields.hidden = !g.report_filter_enabled;
+    secFilter.classList.toggle("is-muted", !g.report_filter_enabled);
+    markDirty("groups", true);
+    renderGroupListPane();
+  });
+
+  secFilter.append(secFilterHead, filterNote, filterFields);
+
+  // Footer
+  const footer = document.createElement("div");
+  footer.className = "inspector-footer";
+  const leftFoot = document.createElement("div");
+  leftFoot.className = "form-actions";
+  const testBtn = document.createElement("button");
+  testBtn.type = "button";
+  testBtn.className = "btn-secondary btn-sm";
+  testBtn.textContent = "测试通知与模板";
+  testBtn.addEventListener("click", async () => {
+    let payload;
+    try {
+      payload = serializeGroupPayload(g);
+    } catch (error) {
+      toast(error.message, "error");
+      return;
+    }
+    const ok = await modalConfirm(
+      "发送群组通知测试",
+      `将向通知机器人发送「${payload.name || payload.id}」的模拟消息，用于检查两种通知模板效果。继续吗？`,
+      { confirmText: "立即发送" }
+    );
+    if (!ok) return;
+    testBtn.disabled = true;
+    try {
+      toast((await api("group-test", payload)).message, "success");
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      testBtn.disabled = false;
+    }
+  });
+
+  const delBtn = document.createElement("button");
+  delBtn.type = "button";
+  delBtn.className = "btn-danger-soft btn-sm";
+  delBtn.textContent = "移除此群组";
+  delBtn.addEventListener("click", async () => {
+    const ok = await modalConfirm(
+      "移除监控群组",
+      `确认移除「${g.name || g.id || "未命名群组"}」吗？点击保存配置后生效。`,
+      { confirmText: "确认移除", danger: true }
+    );
+    if (!ok) return;
+    draftGroups.splice(idx, 1);
+    if (!draftGroups.length) selectedGroupIdx = -1;
+    else if (selectedGroupIdx >= draftGroups.length) selectedGroupIdx = draftGroups.length - 1;
+    markDirty("groups", true);
+    renderGroupsWorkbench({ mobileShowDetail: false });
+  });
+
+  leftFoot.append(testBtn, delBtn);
+
+  const saveFootBtn = document.createElement("button");
+  saveFootBtn.type = "button";
+  saveFootBtn.className = "btn-primary btn-sm";
+  saveFootBtn.textContent = "保存全部群组配置";
+  saveFootBtn.addEventListener("click", () => $("save-groups").click());
+
+  footer.append(leftFoot, saveFootBtn);
+
+  inspector.append(head, secBase, secWatch, secPolicy, secFilter, footer);
+  mount.append(mobileBar, inspector);
+}
+
+/* ---------- Checkins Master-Detail Workbench ---------- */
+function normalizeCheckinDraft(raw = {}) {
+  return {
+    name: raw.name || "",
+    enabled: raw.enabled !== false,
+    account_id: raw.account_id || "default",
+    chat_id: raw.chat_id !== undefined && raw.chat_id !== null ? String(raw.chat_id) : "",
+    at: raw.at || "09:00",
+    command: raw.command || "/checkin",
+    responder_id:
+      raw.responder_id !== undefined && raw.responder_id !== null ? String(raw.responder_id) : "",
+    success_pattern: raw.success_pattern || "",
+    failure_pattern: raw.failure_pattern || "",
+    timeout_seconds: raw.timeout_seconds ?? 60,
+    require_reply: raw.require_reply !== false,
+  };
+}
+
+function serializeCheckinPayload(draft) {
+  const name = String(draft.name || "").trim();
+  if (!name) throw Error("请填写签到任务唯一名称");
+  const command = String(draft.command || "").trim();
+  if (!command) throw Error("请填写签到命令");
+  return {
+    name,
+    enabled: Boolean(draft.enabled),
+    account_id: String(draft.account_id || "default"),
+    chat_id: integer(draft.chat_id, "签到群组 ID"),
+    at: String(draft.at || "09:00"),
+    command,
+    responder_id: String(draft.responder_id || "").trim()
+      ? integer(draft.responder_id, "回复机器人 ID")
+      : null,
+    success_pattern: String(draft.success_pattern || "").trim() || null,
+    failure_pattern: String(draft.failure_pattern || "").trim() || null,
+    timeout_seconds: integer(draft.timeout_seconds ?? 60, "等待回复秒数"),
+    require_reply: Boolean(draft.require_reply),
+  };
+}
+
+function renderCheckinsWorkbench({ mobileShowDetail = false } = {}) {
+  const split = $("checkins-workbench");
+  if (mobileShowDetail && selectedCheckinIdx >= 0) {
+    split.classList.add("is-mobile-detail");
+  } else if (selectedCheckinIdx < 0) {
+    split.classList.remove("is-mobile-detail");
+  }
+  renderCheckinListPane();
+  renderCheckinEditorPane();
+}
+
+function renderCheckinListPane() {
+  const listEl = $("checkin-list");
+  listEl.replaceChildren();
+  const q = checkinSearchQuery.trim().toLowerCase();
+
+  const matches = draftCheckins
+    .map((c, idx) => ({ c, idx }))
+    .filter(({ c }) => {
+      if (!q) return true;
+      const entity = c.chat_id ? lookupEntity(c.account_id, "group", c.chat_id) : null;
+      const hay = `${c.name || ""} ${c.command || ""} ${c.chat_id || ""} ${entity?.name || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+  if (!draftCheckins.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.textContent = "还没有定时签到任务，点击上方「＋ 从群组创建签到」开始。";
+    listEl.append(empty);
+    return;
+  }
+
+  if (!matches.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.textContent = "没有匹配的签到任务。";
+    listEl.append(empty);
+    return;
+  }
+
+  for (const { c, idx } of matches) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `workbench-item${idx === selectedCheckinIdx ? " is-selected" : ""}`;
+
+    const top = document.createElement("div");
+    top.className = "wb-item-top";
+    const dot = document.createElement("span");
+    dot.className = `wb-status-dot${c.enabled ? " is-on" : ""}`;
+    const title = document.createElement("span");
+    title.className = "wb-item-title";
+    title.textContent = c.name || "未命名签到任务";
+    top.append(dot, title);
+
+    const meta = document.createElement("div");
+    meta.className = "wb-item-meta";
+    const timeTag = document.createElement("span");
+    timeTag.className = "wb-tag";
+    timeTag.textContent = c.at || "09:00";
+    const idSpan = document.createElement("span");
+    idSpan.className = "mono-id";
+    idSpan.textContent = c.chat_id || "未填群 ID";
+    const accTag = document.createElement("span");
+    accTag.className = "wb-tag";
+    accTag.textContent = accountNameById(c.account_id);
+    meta.append(timeTag, idSpan, accTag);
+
+    btn.append(top, meta);
+    btn.addEventListener("click", () => {
+      selectedCheckinIdx = idx;
+      $("checkins-workbench").classList.add("is-mobile-detail");
+      renderCheckinListPane();
+      renderCheckinEditorPane();
+    });
+    listEl.append(btn);
+  }
+}
+
+function renderCheckinEditorPane() {
+  const mount = $("checkin-editor-mount");
+  mount.replaceChildren();
+
+  if (selectedCheckinIdx < 0 || selectedCheckinIdx >= draftCheckins.length) {
+    const emptyWrap = document.createElement("div");
+    emptyWrap.className = "inspector-empty";
+    const box = document.createElement("div");
+    box.className = "inspector-empty-box";
+    const h3 = document.createElement("h3");
+    h3.textContent = draftCheckins.length ? "在左侧选择一个签到任务编辑" : "创建你的第一个定时签到任务";
+    const p = document.createElement("p");
+    p.textContent = "可直接从账号群组选取目标群，并从群成员中选出回复确认机器人。";
+    const actions = document.createElement("div");
+    actions.className = "form-actions";
+    const btnPick = document.createElement("button");
+    btnPick.type = "button";
+    btnPick.className = "btn-primary btn-sm";
+    btnPick.textContent = "＋ 从群组创建签到";
+    btnPick.addEventListener("click", () => $("add-checkin-from-dialogs").click());
+    const btnManual = document.createElement("button");
+    btnManual.type = "button";
+    btnManual.className = "btn-secondary btn-sm";
+    btnManual.textContent = "手动新建";
+    btnManual.addEventListener("click", () => $("add-checkin").click());
+    actions.append(btnPick, btnManual);
+    box.append(h3, p, actions);
+    emptyWrap.append(box);
+    mount.append(emptyWrap);
+    return;
+  }
+
+  const c = draftCheckins[selectedCheckinIdx];
+  const idx = selectedCheckinIdx;
+
+  const mobileBar = document.createElement("div");
+  mobileBar.className = "mobile-back-bar";
+  const backBtn = document.createElement("button");
+  backBtn.type = "button";
+  backBtn.className = "btn-ghost btn-sm";
+  backBtn.textContent = "← 返回任务列表";
+  backBtn.addEventListener("click", () => {
+    $("checkins-workbench").classList.remove("is-mobile-detail");
+  });
+  mobileBar.append(backBtn);
+
+  const inspector = document.createElement("div");
+  inspector.className = "inspector";
+
+  const head = document.createElement("div");
+  head.className = "inspector-head";
+  const titleBlock = document.createElement("div");
+  titleBlock.className = "inspector-title-block";
+  const titleEl = document.createElement("h3");
+  titleEl.textContent = c.name || "未命名签到任务";
+  const submeta = document.createElement("div");
+  submeta.className = "inspector-submeta";
+  const timeBadge = document.createElement("span");
+  timeBadge.className = "mono-id";
+  timeBadge.textContent = `${c.at || "09:00"} · ${c.chat_id || "未填群 ID"}`;
+  const accBadge = document.createElement("span");
+  accBadge.className = "badge-chip info";
+  accBadge.textContent = accountNameById(c.account_id);
+  submeta.append(timeBadge, accBadge);
+  titleBlock.append(titleEl, submeta);
+
+  const headActions = document.createElement("div");
+  headActions.className = "inspector-head-actions";
+  const { label: enabledLabel, input: enabledInput } = makeSwitchLabel("启用任务", c.enabled, "enabled");
+  enabledInput.addEventListener("change", () => {
+    c.enabled = enabledInput.checked;
+    markDirty("checkins", true);
+    renderCheckinListPane();
+  });
+  headActions.append(enabledLabel);
+  head.append(titleBlock, headActions);
+
+  // Section A: Schedule & Target
+  const secMain = document.createElement("div");
+  secMain.className = "inspector-section";
+  const secMainHead = document.createElement("div");
+  secMainHead.className = "inspector-section-head";
+  secMainHead.append(Object.assign(document.createElement("h4"), { textContent: "调度与签到目标" }));
+
+  const mainGrid = document.createElement("div");
+  mainGrid.className = "form-grid";
+
+  const nameLabel = document.createElement("label");
+  nameLabel.textContent = "任务唯一名称";
+  const nameInput = document.createElement("input");
+  nameInput.dataset.field = "name";
+  nameInput.value = c.name;
+  nameInput.placeholder = "例如 某站每日签到";
+  nameInput.addEventListener("input", () => {
+    c.name = nameInput.value;
+    titleEl.textContent = c.name.trim() || "未命名签到任务";
+    markDirty("checkins", true);
+    renderCheckinListPane();
+  });
+  nameLabel.append(nameInput);
+
+  const accLabel = document.createElement("label");
+  accLabel.textContent = "负责账号";
+  const accSel = document.createElement("select");
+  for (const acc of getAccounts()) {
+    const opt = document.createElement("option");
+    opt.value = acc.id;
+    opt.textContent = acc.name;
+    accSel.append(opt);
+  }
+  accSel.value = c.account_id || "default";
+  accSel.addEventListener("change", () => {
+    c.account_id = accSel.value;
+    accBadge.textContent = accountNameById(c.account_id);
+    markDirty("checkins", true);
+    renderCheckinListPane();
+  });
+  accLabel.append(accSel);
+
+  const atLabel = document.createElement("label");
+  atLabel.textContent = "每日执行时间";
+  const atInput = document.createElement("input");
+  atInput.type = "time";
+  atInput.value = c.at || "09:00";
+  atInput.addEventListener("input", () => {
+    c.at = atInput.value || "09:00";
+    timeBadge.textContent = `${c.at} · ${c.chat_id || "未填群 ID"}`;
+    markDirty("checkins", true);
+    renderCheckinListPane();
+  });
+  atLabel.append(atInput);
+
+  const cmdLabel = document.createElement("label");
+  cmdLabel.textContent = "签到命令";
+  const cmdInput = document.createElement("input");
+  cmdInput.dataset.field = "command";
+  cmdInput.value = c.command;
+  cmdInput.placeholder = "/checkin";
+  cmdInput.addEventListener("input", () => {
+    c.command = cmdInput.value;
+    markDirty("checkins", true);
+  });
+  cmdLabel.append(cmdInput);
+
+  const chatLabel = document.createElement("label");
+  chatLabel.className = "span-2";
+  chatLabel.textContent = "签到群组数字 ID";
+  const chatRow = document.createElement("div");
+  chatRow.className = "field-action";
+  const chatInput = document.createElement("input");
+  chatInput.dataset.field = "chat_id";
+  chatInput.value = c.chat_id;
+  chatInput.placeholder = "-1001234567890";
+  const pickChatBtn = document.createElement("button");
+  pickChatBtn.type = "button";
+  pickChatBtn.className = "btn-soft";
+  pickChatBtn.textContent = "选择群组";
+  const verifyChatBtn = document.createElement("button");
+  verifyChatBtn.type = "button";
+  verifyChatBtn.className = "btn-secondary";
+  verifyChatBtn.textContent = "核对";
+  chatRow.append(chatInput, pickChatBtn, verifyChatBtn);
+  const chatHint = document.createElement("div");
+  chatHint.className = "id-resolve-hint";
+  const cachedChat = c.chat_id ? lookupEntity(c.account_id, "group", c.chat_id) : null;
+  if (cachedChat?.name) chatHint.textContent = `已匹配群组：${cachedChat.name}`;
+  chatLabel.append(chatRow, chatHint);
+
+  chatInput.addEventListener("input", () => {
+    c.chat_id = chatInput.value.trim();
+    timeBadge.textContent = `${c.at || "09:00"} · ${c.chat_id || "未填群 ID"}`;
+    markDirty("checkins", true);
+    renderCheckinListPane();
+  });
+
+  pickChatBtn.addEventListener("click", async () => {
+    const picked = await openGroupPicker({
+      accountId: c.account_id,
+      mode: "single",
+      allowAccountSwitch: false,
+      title: `选择签到群组（${accountNameById(c.account_id)}）`,
+    });
+    if (!picked?.item) return;
+    c.chat_id = String(picked.item.id);
+    chatInput.value = c.chat_id;
+    timeBadge.textContent = `${c.at || "09:00"} · ${c.chat_id}`;
+    if (!c.name.trim() && picked.item.name) {
+      c.name = `${picked.item.name}签到`;
+      nameInput.value = c.name;
+      titleEl.textContent = c.name;
+    }
+    chatHint.textContent = `已选择：${picked.item.name || picked.item.id}`;
+    markDirty("checkins", true);
+    renderCheckinListPane();
+  });
+
+  verifyChatBtn.addEventListener("click", async () => {
+    if (!c.chat_id.trim()) {
+      toast("请先填写群组 ID", "error");
+      return;
+    }
+    verifyChatBtn.disabled = true;
+    chatHint.textContent = "正在核对群组…";
+    try {
+      const { data, cache } = await apiWithMeta("telegram/identify", {
+        account_id: c.account_id,
+        kind: "group",
+        ids: [c.chat_id.trim()],
+      });
+      indexEntities(c.account_id, "group", data.items || []);
+      const first = data.items?.[0];
+      chatHint.textContent = !first
+        ? "未返回结果"
+        : first.error
+          ? `${first.id}：${first.error}`
+          : `已确认：${first.name || "（无名称）"}${cache === "HIT" ? " · 来自缓存" : ""}`;
+    } catch (error) {
+      chatHint.textContent = error.message;
+    } finally {
+      verifyChatBtn.disabled = false;
+    }
+  });
+
+  mainGrid.append(nameLabel, accLabel, atLabel, cmdLabel, chatLabel);
+  secMain.append(secMainHead, mainGrid);
+
+  // Section B: Reply Verification
+  const secReply = document.createElement("div");
+  secReply.className = "inspector-section";
+  const secReplyHead = document.createElement("div");
+  secReplyHead.className = "inspector-section-head";
+  secReplyHead.append(Object.assign(document.createElement("h4"), { textContent: "回复确认规则（可选）" }));
+
+  const replyGrid = document.createElement("div");
+  replyGrid.className = "form-grid";
+
+  const respLabel = document.createElement("label");
+  respLabel.className = "span-2";
+  respLabel.textContent = "回复机器人 / 用户 ID（留空则仅记录命令已发送）";
+  const respRow = document.createElement("div");
+  respRow.className = "field-action";
+  const respInput = document.createElement("input");
+  respInput.dataset.field = "responder_id";
+  respInput.value = c.responder_id;
+  respInput.placeholder = "数字 ID，或点击右侧从群成员选取";
+  const pickRespBtn = document.createElement("button");
+  pickRespBtn.type = "button";
+  pickRespBtn.className = "btn-soft";
+  pickRespBtn.textContent = "从群成员选取";
+  const verifyRespBtn = document.createElement("button");
+  verifyRespBtn.type = "button";
+  verifyRespBtn.className = "btn-secondary";
+  verifyRespBtn.textContent = "核对";
+  respRow.append(respInput, pickRespBtn, verifyRespBtn);
+  const respHint = document.createElement("div");
+  respHint.className = "id-resolve-hint";
+  const cachedResp = c.responder_id ? lookupEntity(c.account_id, "user", c.responder_id) : null;
+  if (cachedResp) {
+    respHint.textContent = `已匹配：${cachedResp.name || cachedResp.id}${cachedResp.username ? ` (@${cachedResp.username})` : ""}`;
+  }
+  respLabel.append(respRow, respHint);
+
+  respInput.addEventListener("input", () => {
+    c.responder_id = respInput.value.trim();
+    markDirty("checkins", true);
+  });
+
+  pickRespBtn.addEventListener("click", async () => {
+    const picked = await openMemberPicker({
+      accountId: c.account_id,
+      chatId: c.chat_id,
+      mode: "single",
+      title: "选择签到回复机器人 / 用户",
+    });
+    if (!picked?.item) return;
+    indexEntities(c.account_id, "user", [picked.item]);
+    c.responder_id = String(picked.item.id);
+    respInput.value = c.responder_id;
+    respHint.textContent = `已选择：${picked.item.name || picked.item.id}${picked.item.username ? ` (@${picked.item.username})` : ""}`;
+    markDirty("checkins", true);
+  });
+
+  verifyRespBtn.addEventListener("click", async () => {
+    if (!c.responder_id.trim()) {
+      toast("请先填写回复机器人 ID", "error");
+      return;
+    }
+    verifyRespBtn.disabled = true;
+    respHint.textContent = "正在核对 ID…";
+    try {
+      const { data, cache } = await apiWithMeta("telegram/identify", {
+        account_id: c.account_id,
+        kind: "user",
+        ids: [c.responder_id.trim()],
+      });
+      indexEntities(c.account_id, "user", data.items || []);
+      const first = data.items?.[0];
+      respHint.textContent = !first
+        ? "未返回结果"
+        : first.error
+          ? `${first.id}：${first.error}`
+          : `已确认：${first.name || "（无名称）"}${first.username ? ` (@${first.username})` : ""}${cache === "HIT" ? " · 来自缓存" : ""}`;
+    } catch (error) {
+      respHint.textContent = error.message;
+    } finally {
+      verifyRespBtn.disabled = false;
+    }
+  });
+
+  const timeoutLabel = document.createElement("label");
+  timeoutLabel.textContent = "等待回复秒数（1–600）";
+  const timeoutInput = document.createElement("input");
+  timeoutInput.type = "number";
+  timeoutInput.dataset.field = "timeout_seconds";
+  timeoutInput.value = c.timeout_seconds;
+  timeoutInput.addEventListener("input", () => {
+    c.timeout_seconds = timeoutInput.value;
+    markDirty("checkins", true);
+  });
+  timeoutLabel.append(timeoutInput);
+
+  const { label: reqReplyLabel, input: reqReplyInput } = makeSwitchLabel(
+    "仅匹配回复本次命令的消息",
+    c.require_reply,
+    "require_reply",
+    "推荐开启，避免群内他人触发的回复被误判。"
+  );
+  reqReplyInput.addEventListener("change", () => {
+    c.require_reply = reqReplyInput.checked;
+    markDirty("checkins", true);
+  });
+
+  const succLabel = document.createElement("label");
+  succLabel.textContent = "成功回复正则（可选）";
+  const succInput = document.createElement("input");
+  succInput.value = c.success_pattern;
+  succInput.placeholder = "例如：签到成功|已签到";
+  succInput.addEventListener("input", () => {
+    c.success_pattern = succInput.value;
+    markDirty("checkins", true);
+  });
+  succLabel.append(succInput);
+
+  const failLabel = document.createElement("label");
+  failLabel.textContent = "失败回复正则（可选）";
+  const failInput = document.createElement("input");
+  failInput.value = c.failure_pattern;
+  failInput.placeholder = "例如：签到失败|无权限";
+  failInput.addEventListener("input", () => {
+    c.failure_pattern = failInput.value;
+    markDirty("checkins", true);
+  });
+  failLabel.append(failInput);
+
+  replyGrid.append(respLabel, timeoutLabel, reqReplyLabel, succLabel, failLabel);
+  secReply.append(secReplyHead, replyGrid);
+
+  // Footer
+  const footer = document.createElement("div");
+  footer.className = "inspector-footer";
+  const leftFoot = document.createElement("div");
+  leftFoot.className = "form-actions";
+
+  const testBtn = document.createElement("button");
+  testBtn.type = "button";
+  testBtn.className = "btn-secondary btn-sm";
+  testBtn.textContent = "测试签到";
+  testBtn.addEventListener("click", async () => {
+    const name = c.name.trim();
+    if (!name) {
+      toast("请先填写任务唯一名称", "error");
+      return;
+    }
+    const unsavedNotice = dirtyPages.checkins ? "（提示：测试将使用上次已保存的配置，如有修改请先保存。）" : "";
+    const ok = await modalConfirm(
+      "真实发送签到测试",
+      `将使用已保存的任务「${name}」向目标群真实发送签到命令并等待回复，不占用当天正式次数。${unsavedNotice}继续吗？`,
+      { confirmText: "发送测试签到" }
+    );
+    if (!ok) return;
+    testBtn.disabled = true;
+    try {
+      toast((await api("checkin-test", { name, account_id: c.account_id })).message, "success");
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      testBtn.disabled = false;
+    }
+  });
+
+  const delBtn = document.createElement("button");
+  delBtn.type = "button";
+  delBtn.className = "btn-danger-soft btn-sm";
+  delBtn.textContent = "移除任务";
+  delBtn.addEventListener("click", async () => {
+    const ok = await modalConfirm(
+      "移除签到任务",
+      `确认移除「${c.name || "未命名签到任务"}」吗？点击保存配置后生效。`,
+      { confirmText: "确认移除", danger: true }
+    );
+    if (!ok) return;
+    draftCheckins.splice(idx, 1);
+    if (!draftCheckins.length) selectedCheckinIdx = -1;
+    else if (selectedCheckinIdx >= draftCheckins.length) selectedCheckinIdx = draftCheckins.length - 1;
+    markDirty("checkins", true);
+    renderCheckinsWorkbench({ mobileShowDetail: false });
+  });
+
+  leftFoot.append(testBtn, delBtn);
+
+  const saveFootBtn = document.createElement("button");
+  saveFootBtn.type = "button";
+  saveFootBtn.className = "btn-primary btn-sm";
+  saveFootBtn.textContent = "保存全部签到配置";
+  saveFootBtn.addEventListener("click", () => $("save-checkins").click());
+
+  footer.append(leftFoot, saveFootBtn);
+  inspector.append(head, secMain, secReply, footer);
+  mount.append(mobileBar, inspector);
+}
+
 /* ---------- Accounts ---------- */
 function saveSelectedAccounts() {
   const map = {};
@@ -817,7 +2856,7 @@ function saveSelectedAccounts() {
 }
 
 function renderAccounts() {
-  const accounts = state.config.accounts || [{ id: "default", name: "默认账号" }];
+  const accounts = getAccounts();
   const list = $("account-list");
   list.replaceChildren();
 
@@ -842,7 +2881,7 @@ function renderAccounts() {
     if (account.id === "default") {
       const defTag = document.createElement("span");
       defTag.className = "badge-chip neutral";
-      defTag.textContent = "系统默认";
+      defTag.textContent = "默认";
       title.append(defTag);
     }
 
@@ -852,7 +2891,7 @@ function renderAccounts() {
     title.append(statusTag);
 
     const meta = document.createElement("small");
-    meta.textContent = `账号 ID：${account.id}`;
+    meta.textContent = `ID：${account.id}`;
     info.append(title, meta);
 
     const actions = document.createElement("div");
@@ -921,6 +2960,7 @@ function renderAccounts() {
 
   for (const id of ["login-account", "lookup-account", "history-account"]) {
     const select = $(id);
+    if (!select) continue;
     const prev = select.value || savedSelection[id];
     select.replaceChildren();
     for (const account of accounts) {
@@ -936,7 +2976,7 @@ function renderAccounts() {
 }
 
 for (const id of ["login-account", "lookup-account", "history-account"]) {
-  $(id).addEventListener("change", () => {
+  $(id)?.addEventListener("change", () => {
     saveSelectedAccounts();
     if (id === "lookup-account") restoreLookupForSelectedAccount();
   });
@@ -969,24 +3009,89 @@ function stopLoginCountdown() {
   $("login-countdown").hidden = true;
 }
 
-/* ---------- Lookup Workbench ---------- */
-function setCachePill(el, cacheStatus, cachedAt) {
-  if (!el) return;
-  if (!cacheStatus && !cachedAt) {
-    el.hidden = true;
+/* ---------- Media Watch Chats Chips ---------- */
+function renderMediaWatchChips() {
+  const container = $("media-watch-chips");
+  const input = $("media-watch-input");
+  if (!container || !input) return;
+  container.replaceChildren();
+
+  const ids = input.value
+    .replaceAll("，", ",")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => /^-?\d+$/.test(s));
+
+  const accountId = $("media-account-select")?.value || "default";
+  if (!ids.length) {
+    const empty = document.createElement("span");
+    empty.className = "chip-empty";
+    empty.textContent = "未配置自动监听的转发频道/群组。";
+    container.append(empty);
     return;
   }
-  const timeText = cachedAt ? ` · ${formatTime(cachedAt)}` : "";
-  if (cacheStatus === "HIT") {
-    el.textContent = `来自缓存${timeText}`;
-    el.classList.remove("is-live");
-  } else {
-    el.textContent = `实时拉取${timeText}`;
-    el.classList.add("is-live");
+
+  for (const idStr of [...new Set(ids)]) {
+    const chip = document.createElement("span");
+    chip.className = "entity-chip";
+    const entity = lookupEntity(accountId, "group", idStr);
+    const nameEl = document.createElement("span");
+    nameEl.className = "entity-chip-name";
+    nameEl.textContent = entity?.name || `频道/群组 ${idStr}`;
+    const idEl = document.createElement("span");
+    idEl.className = "entity-chip-id";
+    idEl.textContent = idStr;
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.className = "chip-remove";
+    rm.textContent = "×";
+    rm.addEventListener("click", () => {
+      const remaining = ids.filter((x) => x !== idStr);
+      input.value = [...new Set(remaining)].join(", ");
+      renderMediaWatchChips();
+    });
+    chip.append(nameEl, idEl, rm);
+    container.append(chip);
   }
-  el.hidden = false;
 }
 
+$("media-watch-input")?.addEventListener("input", renderMediaWatchChips);
+$("media-account-select")?.addEventListener("change", renderMediaWatchChips);
+bindButton("media-pick-chats", async () => {
+  const input = $("media-watch-input");
+  const currentIds = input.value
+    .replaceAll("，", ",")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => /^-?\d+$/.test(s));
+  const accountId = $("media-account-select")?.value || "default";
+  const picked = await openGroupPicker({
+    accountId,
+    mode: "multi",
+    initialSelectedIds: currentIds,
+    allowAccountSwitch: false,
+    title: "选择监听视频转发的频道 / 群组",
+    confirmLabel: "应用选择",
+  });
+  if (!picked?.items) return;
+  indexEntities(accountId, "group", picked.items);
+  input.value = picked.items.map((x) => x.id).join(", ");
+  renderMediaWatchChips();
+});
+
+bindButton("history-pick-group", async () => {
+  const accountId = $("history-account")?.value || "default";
+  const picked = await openGroupPicker({
+    accountId,
+    mode: "single",
+    allowAccountSwitch: false,
+    title: "选择要导入历史消息的群组",
+  });
+  if (!picked?.item) return;
+  $("history-chat-id").value = String(picked.item.id);
+});
+
+/* ---------- Lookup Directory Page ---------- */
 function renderLookupView(view) {
   currentLookupView = view;
   const panel = $("lookup-results-panel");
@@ -1089,7 +3194,7 @@ function renderLookupView(view) {
       watchBtn.type = "button";
       watchBtn.className = "btn-secondary btn-sm";
       watchBtn.textContent = "+ 关注";
-      watchBtn.addEventListener("click", () => quickWatchUserFromLookup(item));
+      watchBtn.addEventListener("click", () => quickWatchUserFromLookup(item, view.accountId));
       actions.append(watchBtn);
     }
 
@@ -1111,709 +3216,104 @@ function restoreLookupForSelectedAccount() {
 
 async function fetchDialogs(refresh = false) {
   const accountId = $("lookup-account").value || "default";
-  const { data, cache, cachedAt } = await apiWithMeta("telegram/dialogs", {
-    account_id: accountId,
-    refresh,
-  });
+  const { items, cache, cachedAt } = await fetchDialogsData(accountId, refresh);
   const view = {
     mode: "dialogs",
     itemKind: "group",
     accountId,
     title: "账号已加入的群组 / 频道",
-    items: data.items || [],
+    items,
     cache,
-    cachedAt: cachedAt || Date.now(),
+    cachedAt,
   };
-  saveLookupEntry(accountId, "dialogs", view);
   $("lookup-filter").value = "";
   renderLookupView(view);
   toast(
     cache === "HIT"
-      ? `已从缓存加载 ${view.items.length} 个群组（未中断任务服务）`
-      : `已实时读取 ${view.items.length} 个群组并写入缓存`,
+      ? `已从缓存加载 ${items.length} 个群组（未中断任务服务）`
+      : `已实时读取 ${items.length} 个群组并写入缓存`,
     "success"
   );
 }
 
 async function fetchMembers(chatId, refresh = false) {
   const accountId = $("lookup-account").value || "default";
-  const { data, cache, cachedAt } = await apiWithMeta("telegram/members", {
-    account_id: accountId,
-    chat_id: chatId,
-    refresh,
-  });
+  const { items, cache, cachedAt } = await fetchMembersData(accountId, chatId, refresh);
   const view = {
     mode: "members",
     itemKind: "user",
     accountId,
     chatId,
     title: `群组 ${chatId} 的成员列表（前 200 位）`,
-    items: data.items || [],
+    items,
     cache,
-    cachedAt: cachedAt || Date.now(),
+    cachedAt,
   };
-  saveLookupEntry(accountId, `members:${chatId}`, view);
   $("lookup-filter").value = "";
   renderLookupView(view);
   toast(
     cache === "HIT"
-      ? `已从缓存加载 ${view.items.length} 位成员（未中断任务服务）`
-      : `已实时读取 ${view.items.length} 位成员并写入缓存`,
+      ? `已从缓存加载 ${items.length} 位成员（未中断任务服务）`
+      : `已实时读取 ${items.length} 位成员并写入缓存`,
     "success"
   );
 }
 
 function quickAddGroupFromLookup(item, accountId) {
-  const existing = [...$("group-list").querySelectorAll(".record")].find(
-    (box) => box.querySelector('[data-key="id"]')?.value.trim() === String(item.id)
-  );
+  const existingIdx = draftGroups.findIndex((g) => String(g.id) === String(item.id));
   navigate("groups");
-  if (existing) {
-    existing.classList.remove("is-collapsed");
-    existing.scrollIntoView({ behavior: "smooth", block: "center" });
+  if (existingIdx >= 0) {
+    selectedGroupIdx = existingIdx;
+    renderGroupsWorkbench({ mobileShowDetail: true });
     toast(`群组 ${item.name || item.id} 已在监控列表中，已为你定位。`, "info");
     return;
   }
-  const box = addGroup(
-    {
+  draftGroups.push(
+    normalizeGroupDraft({
       id: item.id,
       name: item.name || "",
       account_id: accountId || "default",
       enabled: true,
-    },
-    true
+    })
   );
+  selectedGroupIdx = draftGroups.length - 1;
   markDirty("groups", true);
-  box.scrollIntoView({ behavior: "smooth", block: "center" });
-  toast(`已预填群组「${item.name || item.id}」，核对后请点击保存。`, "success");
+  renderGroupsWorkbench({ mobileShowDetail: true });
+  toast(`已预填群组「${item.name || item.id}」，核对后请保存配置。`, "success");
 }
 
 function quickAddCheckinFromLookup(item, accountId) {
   navigate("checkins");
-  const box = addCheckin(
-    {
+  draftCheckins.push(
+    normalizeCheckinDraft({
       name: item.name ? `${item.name}签到` : "",
       chat_id: item.id,
       account_id: accountId || "default",
       enabled: true,
-    },
-    true
+    })
   );
+  selectedCheckinIdx = draftCheckins.length - 1;
   markDirty("checkins", true);
-  box.scrollIntoView({ behavior: "smooth", block: "center" });
-  toast(`已预填签到群组「${item.name || item.id}」，补充命令后请点击保存。`, "success");
+  renderCheckinsWorkbench({ mobileShowDetail: true });
+  toast(`已预填签到群组「${item.name || item.id}」，补充命令后请保存配置。`, "success");
 }
 
-async function quickWatchUserFromLookup(userItem) {
-  const targetGroupId = await modalPickGroup(userItem);
-  if (!targetGroupId) return;
-  const targetBox = [...$("group-list").querySelectorAll(".record")].find(
-    (box) => box.querySelector('[data-key="id"]')?.value.trim() === String(targetGroupId)
-  );
-  if (!targetBox) {
-    toast("未找到对应群组卡片", "error");
-    return;
-  }
-  const input = targetBox.querySelector('[data-key="watch_users"]');
-  const existing = input.value
-    .replaceAll("，", ",")
-    .split(",")
-    .map((x) => x.trim())
-    .filter(Boolean);
-  if (!existing.includes(String(userItem.id))) {
-    existing.push(String(userItem.id));
-    input.value = existing.join(", ");
+async function quickWatchUserFromLookup(userItem, accountId) {
+  const targetIdx = await modalPickGroupForUser(userItem);
+  if (targetIdx === null || targetIdx === undefined) return;
+  const g = draftGroups[targetIdx];
+  if (!g) return;
+  indexEntities(accountId || g.account_id, "user", [userItem]);
+  const uid = Number(userItem.id);
+  if (Number.isSafeInteger(uid) && !g.watch_users.includes(uid)) {
+    g.watch_users.push(uid);
     markDirty("groups", true);
   }
+  selectedGroupIdx = targetIdx;
   navigate("groups");
-  targetBox.classList.remove("is-collapsed");
-  targetBox.scrollIntoView({ behavior: "smooth", block: "center" });
-  toast(`已将 ${userItem.name || userItem.id} 加入关注用户，请点击保存生效。`, "success");
+  renderGroupsWorkbench({ mobileShowDetail: true });
+  toast(`已将 ${userItem.name || userItem.id} 加入关注用户，请保存配置生效。`, "success");
 }
-
-/* ---------- Dynamic Record Cards (Groups & Check-ins) ---------- */
-function inputField(container, key, label, value, help, type = "text", options = {}) {
-  const wrapper = document.createElement("label");
-  if (options.span2) wrapper.classList.add("span-2");
-  const titleSpan = document.createElement("span");
-  titleSpan.textContent = label;
-  wrapper.append(titleSpan);
-
-  let control;
-  if (type === "select") {
-    control = document.createElement("select");
-    control.dataset.key = key;
-    for (const opt of options.choices || []) {
-      const o = document.createElement("option");
-      o.value = opt.value;
-      o.textContent = opt.label;
-      control.append(o);
-    }
-    control.value = value ?? (options.choices?.[0]?.value || "");
-  } else {
-    control = document.createElement("input");
-    control.dataset.key = key;
-    control.type = type;
-    if (options.placeholder) control.placeholder = options.placeholder;
-    if (options.list) control.setAttribute("list", options.list);
-    if (type === "checkbox") {
-      wrapper.classList.add("check");
-      control.checked = Boolean(value);
-    } else {
-      control.value = value ?? "";
-    }
-  }
-  wrapper.append(control);
-  if (help) {
-    const small = document.createElement("small");
-    small.textContent = help;
-    wrapper.append(small);
-  }
-  container.append(wrapper);
-
-  if (type === "checkbox") addStateToggle(control);
-  if (["id", "chat_id"].includes(key)) addIdentityCheck(control, "group");
-  if (["watch_users", "responder_id"].includes(key)) addIdentityCheck(control, "user");
-  return control;
-}
-
-function addIdentityCheck(input, kind) {
-  const control = document.createElement("div");
-  control.className = "identity-control";
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "btn-secondary btn-sm";
-  button.textContent = "核对 ID";
-  const result = document.createElement("small");
-
-  button.addEventListener("click", async () => {
-    const ids = input.value
-      .replaceAll("，", ",")
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean);
-    if (!ids.length) {
-      toast("请先填写 ID", "error");
-      return;
-    }
-    button.disabled = true;
-    result.textContent = "正在查询…";
-    try {
-      const accountId =
-        input.closest(".record")?.querySelector('[data-key="account_id"]')?.value ||
-        $("lookup-account").value ||
-        "default";
-      const { data, cache } = await apiWithMeta("telegram/identify", {
-        account_id: accountId,
-        kind,
-        ids,
-      });
-      const text = data.items
-        .map((item) =>
-          item.error
-            ? `${item.id}：${item.error}`
-            : `${item.id}：${item.name || "（无名称）"}${item.username ? ` · @${item.username}` : ""}`
-        )
-        .join("；");
-      result.textContent = cache === "HIT" ? `${text}（来自缓存）` : text;
-    } catch (error) {
-      result.textContent = error.message;
-    } finally {
-      button.disabled = false;
-    }
-  });
-
-  input.replaceWith(control);
-  control.append(input, button, result);
-}
-
-function accountSelect(container, key, label, selected) {
-  const choices = (state.config.accounts || [{ id: "default", name: "默认账号" }]).map((a) => ({
-    value: a.id,
-    label: a.name,
-  }));
-  return inputField(
-    container,
-    key,
-    label,
-    selected || "default",
-    "使用此账号访问目标群组或执行任务。",
-    "select",
-    { choices }
-  );
-}
-
-function createRecordCard({ containerId, pageKey, title, subtitleId, enabled, accountId, original, isNew = false }) {
-  const box = document.createElement("div");
-  box.className = `record${isNew ? " is-new" : ""}`;
-  box._original = structuredClone(original);
-
-  const heading = document.createElement("div");
-  heading.className = "record-heading";
-
-  const titleWrap = document.createElement("div");
-  titleWrap.className = "record-title-wrap";
-
-  const chevron = createSvg(ICONS.chevron, "record-chevron");
-  const titleEl = document.createElement("span");
-  titleEl.className = "record-title";
-  titleEl.textContent = title;
-
-  const idPill = document.createElement("span");
-  idPill.className = "mono-id";
-  idPill.textContent = subtitleId ? String(subtitleId) : "未填 ID";
-
-  const stateChip = document.createElement("span");
-  stateChip.className = `badge-chip ${enabled ? "ok" : "neutral"}`;
-  stateChip.textContent = enabled ? "已启用" : "已停用";
-
-  const accName =
-    (state.config.accounts || []).find((a) => a.id === (accountId || "default"))?.name || "默认账号";
-  const accChip = document.createElement("span");
-  accChip.className = "badge-chip info";
-  accChip.textContent = accName;
-
-  titleWrap.append(chevron, titleEl, idPill, stateChip, accChip);
-
-  const headActions = document.createElement("div");
-  headActions.className = "record-head-actions";
-
-  const remove = document.createElement("button");
-  remove.type = "button";
-  remove.className = "btn-danger-soft btn-sm";
-  remove.textContent = "删除";
-  remove.addEventListener("click", async (event) => {
-    event.stopPropagation();
-    const ok = await modalConfirm("删除配置项", `确认移除「${titleEl.textContent}」吗？点击保存后生效。`, {
-      confirmText: "移除",
-      danger: true,
-    });
-    if (!ok) return;
-    box.remove();
-    markDirty(pageKey, true);
-    renderEmptyListHint(containerId, pageKey);
-  });
-
-  headActions.append(remove);
-  heading.append(titleWrap, headActions);
-
-  heading.addEventListener("click", () => {
-    box.classList.toggle("is-collapsed");
-  });
-
-  const body = document.createElement("div");
-  body.className = "record-body";
-
-  const grid = document.createElement("div");
-  grid.className = "record-grid";
-  body.append(grid);
-  box.append(heading, body);
-
-  // Remove empty state placeholder if present
-  const container = $(containerId);
-  container.querySelector(".empty-state")?.remove();
-  container.append(box);
-
-  box.addEventListener("input", () => markDirty(pageKey, true));
-  box.addEventListener("change", () => markDirty(pageKey, true));
-
-  return { box, body, grid, titleEl, idPill, stateChip, accChip };
-}
-
-function renderEmptyListHint(containerId, pageKey) {
-  const container = $(containerId);
-  if (container.querySelector(".record")) return;
-  const empty = document.createElement("div");
-  empty.className = "empty-state";
-  empty.textContent =
-    pageKey === "groups"
-      ? "还没有配置监控群组。可点击右上角「＋ 添加群组」，或在「查找群组与 ID」页一键添加。"
-      : "还没有配置定时签到任务。可点击右上角「＋ 添加签到」，或在「查找群组与 ID」页一键创建。";
-  container.replaceChildren(empty);
-}
-
-function addGroup(group = {}, isNew = false) {
-  const enabledVal = group.enabled !== false;
-  const { box, body, grid, titleEl, idPill, stateChip, accChip } = createRecordCard({
-    containerId: "group-list",
-    pageKey: "groups",
-    title: group.name || "未命名群组",
-    subtitleId: group.id || "",
-    enabled: enabledVal,
-    accountId: group.account_id,
-    original: group,
-    isNew,
-  });
-
-  const legacyReportFilter =
-    group.report_filter_enabled === undefined &&
-    Boolean((group.report_keywords || []).length || group.report_images || group.report_links);
-
-  const accSel = accountSelect(grid, "account_id", "负责账号", group.account_id);
-  const enabledInput = inputField(
-    grid,
-    "enabled",
-    "启用监控",
-    enabledVal,
-    "启用后才会读取该群消息并参与日报。",
-    "checkbox"
-  );
-  const idInput = inputField(
-    grid,
-    "id",
-    "群组 ID",
-    group.id,
-    "支持从缓存群组下拉选择，请保留 -100 等负号。",
-    "text",
-    { placeholder: "-1001234567890", list: "cached-dialogs-list" }
-  );
-  const nameInput = inputField(grid, "name", "备注名称", group.name, "用于提醒消息中区分来源群组。", "text", {
-    placeholder: "例如 核心交流群",
-  });
-  inputField(
-    grid,
-    "watch_users",
-    "关注用户 ID",
-    (group.watch_users || []).join(", "),
-    "多个数字 ID 用英文或中文逗号分隔，留空不指定关注用户。",
-    "text",
-    { span2: true, placeholder: "例如 12345678, 87654321" }
-  );
-  inputField(grid, "notify_all", "全群消息提醒", group.notify_all, "打开后该群收到的每条新消息都会实时推送。", "checkbox");
-  inputField(
-    grid,
-    "daily_summary",
-    "参与每日日报",
-    group.daily_summary !== false,
-    "汇总前一日消息，由「关注-日报机器人」发送。",
-    "checkbox"
-  );
-
-  // Collapsible custom filter subpanel
-  const subpanel = document.createElement("div");
-  const filterEnabled = group.report_filter_enabled === true || legacyReportFilter;
-  subpanel.className = `record-subpanel${filterEnabled ? "" : " is-inactive"}`;
-
-  const filterToggle = inputField(
-    subpanel,
-    "report_filter_enabled",
-    "启用自定义机器人筛选分流",
-    filterEnabled,
-    "关闭时关注用户的每条消息由「关注-日报机器人」推送；开启后仅命中下方规则的消息由「自定义机器人」推送并附带原消息。",
-    "checkbox"
-  );
-
-  const subFields = document.createElement("div");
-  subFields.className = "subpanel-fields";
-  inputField(
-    subFields,
-    "report_keywords",
-    "筛选关键词",
-    (group.report_keywords || []).join(", "),
-    "多个关键词用英文或中文逗号分隔。",
-    "text",
-    { span2: true, placeholder: "例如 公告, 上线, 抽奖" }
-  );
-  inputField(
-    subFields,
-    "report_match_mode",
-    "关键词匹配方式",
-    group.report_match_mode || "any",
-    "决定多个关键词是命中任一即可，还是必须同时包含。",
-    "select",
-    {
-      choices: [
-        { value: "any", label: "命中任一关键词 (any)" },
-        { value: "all", label: "同时包含全部关键词 (all)" },
-      ],
-    }
-  );
-  inputField(
-    subFields,
-    "report_images",
-    "命中图片消息",
-    group.report_images,
-    "关注用户发送图片时触发自定义机器人提醒。",
-    "checkbox"
-  );
-  inputField(
-    subFields,
-    "report_links",
-    "命中链接消息",
-    group.report_links,
-    "关注用户发送包含链接的消息时触发自定义机器人提醒。",
-    "checkbox"
-  );
-  inputField(
-    subFields,
-    "report_coupon_codes",
-    "命中优惠码消息",
-    group.report_coupon_codes,
-    "关注用户单独发送大写英文字母与数字混合的优惠码时提醒，例如 AB12CD34。",
-    "checkbox"
-  );
-  subpanel.append(subFields);
-  body.append(subpanel);
-
-  filterToggle.addEventListener("change", () => {
-    subpanel.classList.toggle("is-inactive", !filterToggle.checked);
-  });
-
-  // Live header sync
-  nameInput.addEventListener("input", () => {
-    titleEl.textContent = nameInput.value.trim() || "未命名群组";
-  });
-  idInput.addEventListener("input", () => {
-    idPill.textContent = idInput.value.trim() || "未填 ID";
-  });
-  enabledInput.addEventListener("change", () => {
-    stateChip.className = `badge-chip ${enabledInput.checked ? "ok" : "neutral"}`;
-    stateChip.textContent = enabledInput.checked ? "已启用" : "已停用";
-  });
-  accSel.addEventListener("change", () => {
-    const label = accSel.selectedOptions[0]?.textContent || "默认账号";
-    accChip.textContent = label;
-  });
-
-  // Footer with test button
-  const footer = document.createElement("div");
-  footer.className = "record-footer";
-  const test = document.createElement("button");
-  test.type = "button";
-  test.className = "btn-secondary btn-sm group-test";
-  test.textContent = "测试通知与模板";
-  test.addEventListener("click", async () => {
-    let payload;
-    try {
-      payload = groupValues(box);
-    } catch (error) {
-      toast(error.message, "error");
-      return;
-    }
-    const ok = await modalConfirm(
-      "发送群组通知测试",
-      `将向已配置的通知机器人发送「${payload.name || payload.id}」的模拟消息，用于检查两种通知模板效果。继续吗？`,
-      { confirmText: "立即发送" }
-    );
-    if (!ok) return;
-    test.disabled = true;
-    try {
-      toast((await api("group-test", payload)).message, "success");
-    } catch (error) {
-      toast(error.message, "error");
-    } finally {
-      test.disabled = false;
-    }
-  });
-  footer.append(test);
-  body.append(footer);
-  return box;
-}
-
-function addCheckin(job = {}, isNew = false) {
-  const enabledVal = job.enabled !== false;
-  const { box, body, grid, titleEl, idPill, stateChip, accChip } = createRecordCard({
-    containerId: "checkin-list",
-    pageKey: "checkins",
-    title: job.name || "未命名签到任务",
-    subtitleId: job.at ? `${job.at} · ${job.chat_id || "未填群 ID"}` : job.chat_id || "",
-    enabled: enabledVal,
-    accountId: job.account_id,
-    original: job,
-    isNew,
-  });
-
-  const accSel = accountSelect(grid, "account_id", "负责账号", job.account_id);
-  const enabledInput = inputField(
-    grid,
-    "enabled",
-    "启用签到",
-    enabledVal,
-    "启用后才会按设定时间自动发送签到命令。",
-    "checkbox"
-  );
-  const nameInput = inputField(
-    grid,
-    "name",
-    "任务唯一名称",
-    job.name,
-    "同一名称每天只尝试一次；修改名称视为新任务。",
-    "text",
-    { placeholder: "例如 某站每日签到" }
-  );
-  const chatInput = inputField(
-    grid,
-    "chat_id",
-    "签到群组 ID",
-    job.chat_id,
-    "支持从缓存群组下拉选择，也可点击核对 ID。",
-    "text",
-    { placeholder: "-1001234567890", list: "cached-dialogs-list" }
-  );
-  const atInput = inputField(grid, "at", "每日执行时间", job.at || "09:00", "按运行设置中的时区触发。", "time");
-  inputField(
-    grid,
-    "command",
-    "签到命令",
-    job.command || "/checkin",
-    "请以目标群内签到机器人的帮助说明为准。",
-    "text"
-  );
-  inputField(
-    grid,
-    "responder_id",
-    "回复机器人 ID（可选）",
-    job.responder_id,
-    "留空时仅通知命令已发送，不等待机器人回复。",
-    "text",
-    { placeholder: "数字用户/机器人 ID" }
-  );
-  inputField(
-    grid,
-    "timeout_seconds",
-    "等待回复秒数",
-    job.timeout_seconds || 60,
-    "范围 1–600；超时会标记为等待超时。",
-    "number"
-  );
-  inputField(
-    grid,
-    "success_pattern",
-    "成功回复正则（可选）",
-    job.success_pattern,
-    "例如：签到成功|已签到；留空不校验成功文本。",
-    "text"
-  );
-  inputField(
-    grid,
-    "failure_pattern",
-    "失败回复正则（可选）",
-    job.failure_pattern,
-    "例如：签到失败|无权限；留空不校验失败文本。",
-    "text"
-  );
-  inputField(
-    grid,
-    "require_reply",
-    "仅匹配回复本次命令的消息",
-    job.require_reply !== false,
-    "推荐开启，避免把群内其他人的成功回复误判为你的签到结果。",
-    "checkbox",
-    { span2: true }
-  );
-
-  const syncHeaderMeta = () => {
-    const atVal = atInput.value || "09:00";
-    const cid = chatInput.value.trim() || "未填群 ID";
-    idPill.textContent = `${atVal} · ${cid}`;
-  };
-  nameInput.addEventListener("input", () => {
-    titleEl.textContent = nameInput.value.trim() || "未命名签到任务";
-  });
-  chatInput.addEventListener("input", syncHeaderMeta);
-  atInput.addEventListener("input", syncHeaderMeta);
-  enabledInput.addEventListener("change", () => {
-    stateChip.className = `badge-chip ${enabledInput.checked ? "ok" : "neutral"}`;
-    stateChip.textContent = enabledInput.checked ? "已启用" : "已停用";
-  });
-  accSel.addEventListener("change", () => {
-    accChip.textContent = accSel.selectedOptions[0]?.textContent || "默认账号";
-  });
-
-  const footer = document.createElement("div");
-  footer.className = "record-footer";
-  const test = document.createElement("button");
-  test.type = "button";
-  test.className = "btn-secondary btn-sm";
-  test.textContent = "测试签到";
-  test.addEventListener("click", async () => {
-    const name = nameInput.value.trim();
-    if (!name) {
-      toast("请先填写任务名称", "error");
-      return;
-    }
-    const unsavedNotice = dirtyPages.checkins ? "（提示：测试将使用已保存的配置，如有修改请先保存。）" : "";
-    const ok = await modalConfirm(
-      "真实发送签到测试",
-      `将使用已保存的任务「${name}」向目标群真实发送签到命令并等待回复，不会占用当天正式签到次数。${unsavedNotice}继续吗？`,
-      { confirmText: "发送测试签到" }
-    );
-    if (!ok) return;
-    test.disabled = true;
-    try {
-      toast(
-        (await api("checkin-test", { name, account_id: accSel.value })).message,
-        "success"
-      );
-    } catch (error) {
-      toast(error.message, "error");
-    } finally {
-      test.disabled = false;
-    }
-  });
-  footer.append(test);
-  body.append(footer);
-  return box;
-}
-
-function groupValues(box) {
-  const row = { ...box._original };
-  box.querySelectorAll("[data-key]").forEach((input) => {
-    row[input.dataset.key] = input.type === "checkbox" ? input.checked : input.value.trim();
-  });
-  return {
-    ...row,
-    id: integer(row.id, "群组 ID"),
-    watch_users: row.watch_users
-      .replaceAll("，", ",")
-      .split(",")
-      .filter((x) => x.trim())
-      .map((x) => integer(x.trim(), "关注用户 ID")),
-    report_keywords: row.report_keywords
-      .replaceAll("，", ",")
-      .split(",")
-      .map((x) => x.trim())
-      .filter(Boolean),
-    report_match_mode: (row.report_match_mode || "any").trim().toLowerCase() || "any",
-    report_images: Boolean(row.report_images),
-    report_links: Boolean(row.report_links),
-    report_coupon_codes: Boolean(row.report_coupon_codes),
-  };
-}
-
-function records(id) {
-  return [...$(id).querySelectorAll(".record")].map((box) => {
-    const values = { ...box._original };
-    box.querySelectorAll("[data-key]").forEach((input) => {
-      values[input.dataset.key] = input.type === "checkbox" ? input.checked : input.value.trim();
-    });
-    return values;
-  });
-}
-
-function bindListSearchAndToggle(searchId, toggleId, listId) {
-  const search = $(searchId);
-  const toggle = $(toggleId);
-  let collapsedAll = false;
-
-  search.addEventListener("input", () => {
-    const q = search.value.trim().toLowerCase();
-    for (const card of $(listId).querySelectorAll(".record")) {
-      const text = card.querySelector(".record-heading")?.textContent?.toLowerCase() || "";
-      card.hidden = Boolean(q && !text.includes(q));
-    }
-  });
-
-  toggle.addEventListener("click", () => {
-    collapsedAll = !collapsedAll;
-    for (const card of $(listId).querySelectorAll(".record")) {
-      card.classList.toggle("is-collapsed", collapsedAll);
-    }
-    toggle.textContent = collapsedAll ? "全部展开" : "全部折叠";
-  });
-}
-bindListSearchAndToggle("group-search", "toggle-all-groups", "group-list");
-bindListSearchAndToggle("checkin-search", "toggle-all-checkins", "checkin-list");
 
 /* ---------- AI Models Cache ---------- */
 function getCachedAiModels(apiUrl) {
@@ -1905,7 +3405,7 @@ async function loadBackups() {
   const summary = $("backup-summary");
   if (summary) {
     const totalSize = data.total_size ?? data.items.reduce((acc, item) => acc + (item.size || 0), 0);
-    summary.textContent = `共 ${data.items.length} 份 · 占用 ${formatBytes(totalSize)}`;
+    summary.textContent = `共 ${data.items.length} 份 · ${formatBytes(totalSize)}`;
     summary.hidden = false;
   }
 
@@ -1978,26 +3478,20 @@ async function loadCacheStats() {
 }
 
 /* ---------- Main State Load ---------- */
-function renderGroupsList() {
-  const groups = state.config.groups || [];
-  $("group-list").replaceChildren();
-  if (!groups.length) {
-    renderEmptyListHint("group-list", "groups");
-  } else {
-    groups.forEach((group) => addGroup(group, false));
-  }
+function resetGroupsDraftFromState() {
+  draftGroups = (state?.config?.groups || []).map(normalizeGroupDraft);
+  if (!draftGroups.length) selectedGroupIdx = -1;
+  else if (selectedGroupIdx < 0 || selectedGroupIdx >= draftGroups.length) selectedGroupIdx = 0;
   markDirty("groups", false);
+  renderGroupsWorkbench();
 }
 
-function renderCheckinsList() {
-  const checkins = state.config.checkins || [];
-  $("checkin-list").replaceChildren();
-  if (!checkins.length) {
-    renderEmptyListHint("checkin-list", "checkins");
-  } else {
-    checkins.forEach((job) => addCheckin(job, false));
-  }
+function resetCheckinsDraftFromState() {
+  draftCheckins = (state?.config?.checkins || []).map(normalizeCheckinDraft);
+  if (!draftCheckins.length) selectedCheckinIdx = -1;
+  else if (selectedCheckinIdx < 0 || selectedCheckinIdx >= draftCheckins.length) selectedCheckinIdx = 0;
   markDirty("checkins", false);
+  renderCheckinsWorkbench();
 }
 
 async function load({ preserveDirty = false } = {}) {
@@ -2077,7 +3571,6 @@ async function load({ preserveDirty = false } = {}) {
     ...summary,
   });
 
-  // Preserve cached AI model list instead of wiping it!
   const cachedModels = getCachedAiModels(summary.api_url || "");
   if (cachedModels) {
     setModelOptions(cachedModels.models, summary.model || "");
@@ -2097,7 +3590,7 @@ async function load({ preserveDirty = false } = {}) {
   if (navMediaCount) navMediaCount.textContent = media.enabled ? "开" : "关";
   const mediaSelect = $("media-account-select");
   if (mediaSelect) {
-    const accounts = config.accounts || [{ id: "default", name: "默认账号" }];
+    const accounts = getAccounts();
     mediaSelect.replaceChildren(
       ...accounts.map((a) => {
         const opt = document.createElement("option");
@@ -2115,15 +3608,18 @@ async function load({ preserveDirty = false } = {}) {
     max_concurrent: media.max_concurrent || 2,
     watch_chat_ids: (media.watch_chat_ids || []).join(", "),
   });
+  renderMediaWatchChips();
 
   renderAccounts();
+  renderOverviewAccounts();
   renderReadiness();
   renderRuns();
 
-  if (!preserveDirty || !dirtyPages.groups) renderGroupsList();
-  if (!preserveDirty || !dirtyPages.checkins) renderCheckinsList();
+  if (!preserveDirty || !dirtyPages.groups) resetGroupsDraftFromState();
+  else renderGroupsWorkbench();
 
-  restoreDatalistFromSession();
+  if (!preserveDirty || !dirtyPages.checkins) resetCheckinsDraftFromState();
+  else renderCheckinsWorkbench();
 
   if (currentPage === "settings") {
     await Promise.all([loadBackups().catch(() => {}), loadCacheStats().catch(() => {})]);
@@ -2139,7 +3635,7 @@ async function saveConfig(change, { clearDirtyPage = null } = {}) {
   toast(result.message, "success");
 }
 
-/* ---------- Wire Static Switches & Controls ---------- */
+/* ---------- Wire Static Switches, Tabs & Filters ---------- */
 for (const input of document.querySelectorAll(
   '#summary-form input[type="checkbox"], #ai-form input[type="checkbox"], #media-notification-form input[type="checkbox"], #backup-schedule-form input[type="checkbox"], #media-download-form input[type="checkbox"]'
 )) {
@@ -2162,7 +3658,179 @@ for (const btn of document.querySelectorAll("[data-runs-filter]")) {
   });
 }
 
-/* ---------- Bind Forms & Buttons ---------- */
+for (const tab of document.querySelectorAll("[data-settings-tab]")) {
+  tab.addEventListener("click", () => {
+    currentSettingsTab = tab.dataset.settingsTab;
+    document.querySelectorAll("[data-settings-tab]").forEach((t) => {
+      const active = t === tab;
+      t.classList.toggle("is-active", active);
+      t.setAttribute("aria-selected", String(active));
+    });
+    document.querySelectorAll("[data-settings-pane]").forEach((pane) => {
+      pane.hidden = pane.dataset.settingsPane !== currentSettingsTab;
+    });
+    if (currentSettingsTab === "backups" && !backupsLoaded) loadBackups().catch(() => {});
+    if (currentSettingsTab === "security" && !cacheStatsLoaded) loadCacheStats().catch(() => {});
+  });
+}
+
+for (const btn of document.querySelectorAll("[data-group-filter]")) {
+  btn.addEventListener("click", () => {
+    groupStatusFilter = btn.dataset.groupFilter;
+    document.querySelectorAll("[data-group-filter]").forEach((t) => {
+      t.classList.toggle("is-active", t === btn);
+    });
+    renderGroupListPane();
+  });
+}
+
+$("group-search")?.addEventListener("input", (e) => {
+  groupSearchQuery = e.target.value;
+  renderGroupListPane();
+});
+
+$("checkin-search")?.addEventListener("input", (e) => {
+  checkinSearchQuery = e.target.value;
+  renderCheckinListPane();
+});
+
+/* ---------- Workbench Actions (Groups & Checkins) ---------- */
+bindButton("add-group-from-dialogs", async () => {
+  const existingIds = draftGroups.map((g) => g.id).filter(Boolean);
+  const picked = await openGroupPicker({
+    accountId: $("lookup-account")?.value || "default",
+    mode: "multi",
+    existingGroupIds: existingIds,
+    allowAccountSwitch: true,
+    title: "从账号群组批量添加监控",
+    confirmLabel: "添加到监控",
+  });
+  if (!picked?.items?.length) return;
+  let added = 0;
+  let firstNewIdx = -1;
+  for (const item of picked.items) {
+    const idStr = String(item.id);
+    const exists = draftGroups.findIndex((g) => String(g.id) === idStr);
+    if (exists >= 0) {
+      if (firstNewIdx < 0) firstNewIdx = exists;
+      continue;
+    }
+    draftGroups.push(
+      normalizeGroupDraft({
+        id: item.id,
+        name: item.name || "",
+        account_id: picked.accountId || "default",
+        enabled: true,
+      })
+    );
+    if (firstNewIdx < 0) firstNewIdx = draftGroups.length - 1;
+    added += 1;
+  }
+  if (firstNewIdx >= 0) selectedGroupIdx = firstNewIdx;
+  if (added > 0) {
+    markDirty("groups", true);
+    toast(`已添加 ${added} 个监控群组，继续设置关注用户后请保存配置。`, "success");
+  } else {
+    toast("所选群组均已在监控列表中。", "info");
+  }
+  renderGroupsWorkbench({ mobileShowDetail: true });
+});
+
+bindButton("add-group", () => {
+  draftGroups.push(normalizeGroupDraft({ enabled: true }));
+  selectedGroupIdx = draftGroups.length - 1;
+  markDirty("groups", true);
+  renderGroupsWorkbench({ mobileShowDetail: true });
+  $("group-editor-mount").querySelector('[data-field="id"]')?.focus();
+});
+
+bindButton("save-groups", async () => {
+  const payloads = [];
+  for (let i = 0; i < draftGroups.length; i++) {
+    try {
+      payloads.push(serializeGroupPayload(draftGroups[i]));
+    } catch (error) {
+      selectedGroupIdx = i;
+      renderGroupsWorkbench({ mobileShowDetail: true });
+      $("group-editor-mount").querySelector('[data-field="id"]')?.focus();
+      throw error;
+    }
+  }
+  await saveConfig(
+    (config) => {
+      config.groups = payloads;
+    },
+    { clearDirtyPage: "groups" }
+  );
+});
+
+bindButton("add-checkin-from-dialogs", async () => {
+  const picked = await openGroupPicker({
+    accountId: $("lookup-account")?.value || "default",
+    mode: "single",
+    allowAccountSwitch: true,
+    title: "选择要创建签到的群组",
+  });
+  if (!picked?.item) return;
+  draftCheckins.push(
+    normalizeCheckinDraft({
+      name: picked.item.name ? `${picked.item.name}签到` : "",
+      chat_id: picked.item.id,
+      account_id: picked.accountId || "default",
+      enabled: true,
+    })
+  );
+  selectedCheckinIdx = draftCheckins.length - 1;
+  markDirty("checkins", true);
+  renderCheckinsWorkbench({ mobileShowDetail: true });
+  toast(`已预填群组「${picked.item.name || picked.item.id}」，请核对命令后保存配置。`, "success");
+});
+
+bindButton("add-checkin", () => {
+  draftCheckins.push(normalizeCheckinDraft({ enabled: true }));
+  selectedCheckinIdx = draftCheckins.length - 1;
+  markDirty("checkins", true);
+  renderCheckinsWorkbench({ mobileShowDetail: true });
+  $("checkin-editor-mount").querySelector('[data-field="name"]')?.focus();
+});
+
+bindButton("save-checkins", async () => {
+  const payloads = [];
+  for (let i = 0; i < draftCheckins.length; i++) {
+    try {
+      payloads.push(serializeCheckinPayload(draftCheckins[i]));
+    } catch (error) {
+      selectedCheckinIdx = i;
+      renderCheckinsWorkbench({ mobileShowDetail: true });
+      $("checkin-editor-mount").querySelector('[data-field="name"], [data-field="chat_id"]')?.focus();
+      throw error;
+    }
+  }
+  await saveConfig(
+    (config) => {
+      config.checkins = payloads;
+    },
+    { clearDirtyPage: "checkins" }
+  );
+});
+
+$("dirty-save").addEventListener("click", () => {
+  if (currentPage === "groups") $("save-groups").click();
+  else if (currentPage === "checkins") $("save-checkins").click();
+});
+
+$("dirty-discard").addEventListener("click", async () => {
+  const ok = await modalConfirm("放弃未保存更改", "将还原为上次保存的配置，当前未保存的修改会丢失。继续吗？", {
+    confirmText: "放弃更改",
+    danger: true,
+  });
+  if (!ok) return;
+  if (currentPage === "groups") resetGroupsDraftFromState();
+  else if (currentPage === "checkins") resetCheckinsDraftFromState();
+  toast("已还原为已保存的配置", "info");
+});
+
+/* ---------- Bind Forms & Global Controls ---------- */
 bindForm("login-form", async (data, form) => {
   const result = await api("login", data);
   csrf = result.csrf;
@@ -2243,6 +3911,7 @@ for (const [id, action] of [
 
     const { data: result, cache, cachedAt } = await apiWithMeta("telegram/" + action, data);
     if (action === "resolve") {
+      indexEntities(data.account_id, result.kind, [result]);
       const view = {
         mode: "resolve",
         itemKind: result.kind,
@@ -2295,6 +3964,7 @@ bindButton("lookup-refresh-current", async () => {
       reference: currentLookupView.reference,
       refresh: true,
     });
+    indexEntities(currentLookupView.accountId, result.kind, [result]);
     renderLookupView({
       ...currentLookupView,
       items: [{ id: result.id, name: result.name, username: result.username }],
@@ -2448,16 +4118,20 @@ bindButton("cache-refresh-stats", async () => {
 
 bindButton("cache-clear-telegram", async () => {
   const res = await api("cache/clear", { scope: "telegram" });
+  entityDirCache = {};
   try {
     sessionStorage.removeItem(STORAGE_KEYS.lookup);
+    sessionStorage.removeItem(STORAGE_KEYS.entityDir);
   } catch {
     /* ignore */
   }
-  updateCachedDialogsDatalist([]);
   currentLookupView = null;
   $("lookup-results-panel").hidden = true;
   $("lookup-cache-badge").hidden = true;
   await loadCacheStats();
+  renderGroupsWorkbench();
+  renderCheckinsWorkbench();
+  renderMediaWatchChips();
   toast(res.message, "success");
 });
 
@@ -2465,25 +4139,14 @@ bindButton("cache-clear-all", async () => {
   const res = await api("cache/clear", { scope: "all" });
   clearBrowserCaches();
   await loadCacheStats();
+  renderGroupsWorkbench();
+  renderCheckinsWorkbench();
+  renderMediaWatchChips();
   toast(res.message, "success");
 });
 
 $("summary-model-select").addEventListener("change", (event) => {
   if (event.target.value) $("summary-model-manual").value = event.target.value;
-});
-
-bindButton("add-group", () => {
-  const box = addGroup({ enabled: true }, true);
-  markDirty("groups", true);
-  box.scrollIntoView({ behavior: "smooth", block: "center" });
-  box.querySelector('[data-key="id"]')?.focus();
-});
-
-bindButton("add-checkin", () => {
-  const box = addCheckin({ enabled: true }, true);
-  markDirty("checkins", true);
-  box.scrollIntoView({ behavior: "smooth", block: "center" });
-  box.querySelector('[data-key="name"]')?.focus();
 });
 
 bindButton("add-account", async () => {
@@ -2492,54 +4155,13 @@ bindButton("add-account", async () => {
     confirmText: "添加账号",
   });
   if (!name) return;
-  const accounts = [...(state.config.accounts || [])];
+  const accounts = [...getAccounts()];
   let id;
   do {
     id = "acc_" + crypto.randomUUID().replaceAll("-", "");
   } while (accounts.some((account) => account.id === id));
   accounts.push({ id, name });
   await saveConfig((config) => (config.accounts = accounts));
-});
-
-bindButton("save-groups", () =>
-  saveConfig(
-    (config) => {
-      config.groups = [...$("group-list").querySelectorAll(".record")].map(groupValues);
-    },
-    { clearDirtyPage: "groups" }
-  )
-);
-
-bindButton("save-checkins", () =>
-  saveConfig(
-    (config) => {
-      config.checkins = records("checkin-list").map((row) => ({
-        ...row,
-        chat_id: integer(row.chat_id, "群组 ID"),
-        responder_id: row.responder_id ? integer(row.responder_id, "机器人 ID") : null,
-        success_pattern: row.success_pattern || null,
-        failure_pattern: row.failure_pattern || null,
-        timeout_seconds: integer(row.timeout_seconds, "超时秒数"),
-      }));
-    },
-    { clearDirtyPage: "checkins" }
-  )
-);
-
-$("dirty-save").addEventListener("click", () => {
-  if (currentPage === "groups") $("save-groups").click();
-  else if (currentPage === "checkins") $("save-checkins").click();
-});
-
-$("dirty-discard").addEventListener("click", async () => {
-  const ok = await modalConfirm("放弃未保存更改", "将还原为上次保存的配置，当前未保存的修改会丢失。继续吗？", {
-    confirmText: "放弃更改",
-    danger: true,
-  });
-  if (!ok) return;
-  if (currentPage === "groups") renderGroupsList();
-  else if (currentPage === "checkins") renderCheckinsList();
-  toast("已还原为已保存的配置", "info");
 });
 
 bindForm("summary-form", (data, form) =>
@@ -2569,12 +4191,7 @@ bindForm("system-form", (data) =>
 
 bindForm("media-download-form", (data, form) =>
   saveConfig((config) => {
-    const chatIds = String(data.watch_chat_ids || "")
-      .replaceAll("，", ",")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((s) => integer(s, "监听频道/群组 ID"));
+    const chatIds = parseIntList(data.watch_chat_ids, "监听频道/群组 ID");
     const downloadDir = String(data.download_dir || "").trim();
     if (!downloadDir) throw Error("请填写视频保存目录");
     config.media_download = {
@@ -2583,7 +4200,7 @@ bindForm("media-download-form", (data, form) =>
       bot_link_enabled: form.elements.bot_link_enabled.checked,
       account_id: data.account_id || "default",
       download_dir: downloadDir,
-      watch_chat_ids: [...new Set(chatIds)],
+      watch_chat_ids: chatIds,
       max_concurrent: integer(data.max_concurrent, "最大并发下载数"),
     };
   })

@@ -4,88 +4,67 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>TG-Butler · 管理后台</title>
+  <title>TG-Butler · 控制台</title>
   <link rel="stylesheet" href="/static/app.css?v={{ asset_versions.css }}">
   <script src="/static/app.js?v={{ asset_versions.js }}" defer></script>
 </head>
 <body>
+  <!-- LOGIN VIEW -->
   <div id="login" class="login-shell">
-    <div class="login-card">
-      <div class="login-copy">
-        <div class="brand-emblem" aria-hidden="true">
+    <div class="login-panel">
+      <div class="login-head">
+        <div class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 5 2 12.5l7 2.5 2.5 7L21 5Z"/>
             <path d="M9 15 21 5"/>
           </svg>
         </div>
-        <p class="eyebrow">TELEGRAM PERSONAL CONSOLE</p>
-        <h1>让每一次群组变化，都清晰可控。</h1>
-        <p class="login-lead">集中管理你的 Telegram 群组监控、AI 每日摘要、双机器人通知分流与定时签到，全部运行在自己的服务器上。</p>
-        <ul class="login-features">
-          <li>
-            <span class="feature-check" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
-            </span>
-            <span>多账号会话隔离，群组与关注用户按规则精准提醒</span>
-          </li>
-          <li>
-            <span class="feature-check" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
-            </span>
-            <span>自动汇总每日群聊消息，支持接入任意兼容 OpenAI 的模型</span>
-          </li>
-          <li>
-            <span class="feature-check" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
-            </span>
-            <span>内置查询缓存与定时签到确认，稳定省心少中断</span>
-          </li>
-        </ul>
-      </div>
-      <div class="login-form-panel">
-        <div class="login-mobile-brand">
-          <div class="brand-emblem small" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 5 2 12.5l7 2.5 2.5 7L21 5Z"/>
-              <path d="M9 15 21 5"/>
-            </svg>
-          </div>
-          <strong>TG-Butler</strong>
+        <div class="login-title-group">
+          <h1>TG-Butler</h1>
+          <p class="muted">Telegram 私人监控与自动化控制台</p>
         </div>
-        <h2>欢迎回来</h2>
-        <p class="muted">登录管理员账号，进入你的私人 Telegram 工作台。</p>
-        <form id="login-form">
-          <label>管理员用户名
-            <input name="username" autocomplete="username" placeholder="请输入用户名" required>
-          </label>
-          <label>管理员密码
-            <div class="password-field">
-              <input name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required>
-              <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
-            </div>
-          </label>
-          <button type="submit" class="btn-primary btn-block">登录管理后台</button>
-        </form>
-        <p id="setup-help" class="hint">{% if docker_mode %}忘记管理员密码时，请在 Compose 项目目录执行：<code>docker compose exec tg-butler /opt/venv/bin/python -m tg_butler.admin account --root /var/lib/tg-butler</code>{% else %}忘记管理员密码时，请在服务器运行 <code>bu</code> → 1 网页后台 → 2 管理员账户重置。{% endif %}</p>
+        <button id="login-theme-toggle" type="button" class="icon-btn" aria-label="切换明暗主题" title="切换主题"></button>
       </div>
+
+      <form id="login-form" class="login-form">
+        <label>管理员用户名
+          <input name="username" autocomplete="username" placeholder="请输入管理员用户名" required>
+        </label>
+        <label>管理员密码
+          <div class="password-field">
+            <input name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required>
+            <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
+          </div>
+        </label>
+        <button type="submit" class="btn-primary btn-block">进入控制台</button>
+      </form>
+
+      <p id="setup-help" class="login-footnote">
+        {% if docker_mode %}
+        忘记密码请在 Compose 目录执行：<code>docker compose exec tg-butler /opt/venv/bin/python -m tg_butler.admin account --root /var/lib/tg-butler</code>
+        {% else %}
+        忘记密码请在服务器运行 <code>bu</code> → 1 网页后台 → 2 管理员账户重置。
+        {% endif %}
+      </p>
     </div>
   </div>
 
+  <!-- DASHBOARD SHELL -->
   <div id="dashboard" class="app-shell" hidden>
     <div id="nav-backdrop" class="nav-backdrop" hidden></div>
 
     <aside id="sidebar" class="sidebar" aria-label="主导航">
-      <div class="sidebar-heading">
+      <div class="sidebar-top">
         <a class="brand" href="#overview">
-          <span class="brand-emblem small" aria-hidden="true">
+          <span class="brand-mark small" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 5 2 12.5l7 2.5 2.5 7L21 5Z"/>
               <path d="M9 15 21 5"/>
             </svg>
           </span>
-          <span class="brand-text">
+          <span class="brand-copy">
             <strong>TG-Butler</strong>
-            <small>私人 Telegram 管家</small>
+            <small>Personal Console</small>
           </span>
         </a>
         <button id="menu-close" class="icon-btn" type="button" aria-label="关闭导航">
@@ -93,7 +72,7 @@
         </button>
       </div>
 
-      <nav class="sidebar-nav" aria-label="管理页面">
+      <nav class="sidebar-nav" aria-label="功能导航">
         <div class="nav-group">
           <span class="nav-label">工作台</span>
           <button type="button" data-page="overview" class="nav-item selected" aria-current="page">
@@ -103,24 +82,16 @@
         </div>
 
         <div class="nav-group">
-          <span class="nav-label">连接与配置</span>
-          <button type="button" data-page="telegram" class="nav-item">
-            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-            <span>Telegram 账号</span>
-          </button>
-          <button type="button" data-page="lookup" class="nav-item">
-            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-            <span>查找群组与 ID</span>
-          </button>
+          <span class="nav-label">监控与任务</span>
           <button type="button" data-page="groups" class="nav-item">
             <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
             <span>监控群组</span>
-            <span class="nav-count" id="nav-count-groups">0</span>
+            <span class="nav-badge" id="nav-count-groups">0</span>
           </button>
           <button type="button" data-page="checkins" class="nav-item">
             <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v4M16 2v4M3 10h18"/><rect x="3" y="4" width="18" height="18" rx="2"/><path d="m9 16 2 2 4-4"/></svg>
             <span>定时签到</span>
-            <span class="nav-count" id="nav-count-checkins">0</span>
+            <span class="nav-badge" id="nav-count-checkins">0</span>
           </button>
           <button type="button" data-page="summary" class="nav-item">
             <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
@@ -129,25 +100,33 @@
           <button type="button" data-page="media" class="nav-item">
             <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m10 9 5 3-5 3V9z"/></svg>
             <span>媒体与 Emby</span>
-            <span class="nav-count" id="nav-count-media">关</span>
+            <span class="nav-badge" id="nav-count-media">关</span>
           </button>
         </div>
 
         <div class="nav-group">
-          <span class="nav-label">系统</span>
+          <span class="nav-label">账号与工具</span>
+          <button type="button" data-page="telegram" class="nav-item">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span>Telegram 账号</span>
+          </button>
+          <button type="button" data-page="lookup" class="nav-item">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span>群组与 ID 库</span>
+          </button>
           <button type="button" data-page="settings" class="nav-item">
             <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-            <span>设置与缓存</span>
+            <span>系统设置</span>
           </button>
         </div>
       </nav>
 
-      <div class="aside-bottom">
-        <div class="user-card">
-          <span class="user-avatar" id="user-avatar">A</span>
-          <div class="user-meta">
+      <div class="sidebar-footer">
+        <div class="session-card">
+          <span class="session-avatar" id="user-avatar">A</span>
+          <div class="session-meta">
             <strong id="logged-user">管理员</strong>
-            <small>本地管理员会话</small>
+            <small>本地会话已验证</small>
           </div>
           <button id="theme-toggle" type="button" class="icon-btn" aria-label="切换明暗主题" title="切换浅色 / 深色主题"></button>
         </div>
@@ -161,15 +140,15 @@
           <button id="menu-toggle" class="icon-btn" type="button" aria-label="打开导航" aria-controls="sidebar" aria-expanded="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
           </button>
-          <div class="page-heading">
+          <div class="topbar-titles">
             <h1 id="page-title">运行概览</h1>
-            <p id="page-summary" class="page-summary">查看任务运行状态、监控配置就绪度与最近执行记录。</p>
+            <p id="page-summary" class="topbar-subtitle">服务状态、配置就绪度与任务执行记录</p>
           </div>
         </div>
-        <div class="header-actions">
+        <div class="topbar-actions">
           <span id="sync-meta" class="sync-meta" hidden></span>
           <span id="service-badge" class="status-pill off"><span class="pulse-dot"></span><span>加载中</span></span>
-          <button id="refresh" type="button" class="btn-secondary btn-icon-text">
+          <button id="refresh" type="button" class="btn-secondary btn-sm btn-icon-text" title="同步最新状态">
             <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
             <span>刷新</span>
           </button>
@@ -177,414 +156,212 @@
       </header>
 
       <div class="page-container">
-        <div class="notice-banner" id="global-notice">
-          <svg class="notice-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
-          <span>配置和凭据保存后，运行中的任务服务会自动重启生效；密钥永不回显。查询群组、成员和核对 ID 已启用服务端缓存，命中缓存时不会中断监控任务。</span>
-        </div>
-
         <!-- OVERVIEW -->
         <section data-section="overview" class="page-section">
-          <div id="readiness-strip" class="readiness-strip" hidden></div>
+          <div id="readiness-strip" class="readiness-bar" hidden></div>
 
-          <div class="overview-stats">
-            <article class="metric-card">
-              <div class="metric-top">
-                <span class="metric-label">监控群组</span>
-                <span class="metric-icon tone-blue" aria-hidden="true">
-                  <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-                </span>
+          <div class="kpi-grid">
+            <article class="kpi-card">
+              <div class="kpi-head">
+                <span>监控群组</span>
+                <span class="kpi-dot tone-sky" aria-hidden="true"></span>
               </div>
-              <strong id="count-groups" class="metric-value">0</strong>
-              <small id="count-groups-sub">已启用 0 个监控群组</small>
+              <strong id="count-groups" class="kpi-value">0</strong>
+              <small id="count-groups-sub">已启用 0 个群组</small>
             </article>
 
-            <article class="metric-card">
-              <div class="metric-top">
-                <span class="metric-label">定时签到</span>
-                <span class="metric-icon tone-teal" aria-hidden="true">
-                  <svg viewBox="0 0 24 24"><path d="M8 2v4M16 2v4M3 10h18"/><rect x="3" y="4" width="18" height="18" rx="2"/><path d="m9 16 2 2 4-4"/></svg>
-                </span>
+            <article class="kpi-card">
+              <div class="kpi-head">
+                <span>定时签到</span>
+                <span class="kpi-dot tone-emerald" aria-hidden="true"></span>
               </div>
-              <strong id="count-checkins" class="metric-value">0</strong>
-              <small id="count-checkins-sub">已启用 0 个签到任务</small>
+              <strong id="count-checkins" class="kpi-value">0</strong>
+              <small id="count-checkins-sub">已启用 0 个任务</small>
             </article>
 
-            <article class="metric-card">
-              <div class="metric-top">
-                <span class="metric-label">每日日报</span>
-                <span class="metric-icon tone-amber" aria-hidden="true">
-                  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-                </span>
+            <article class="kpi-card">
+              <div class="kpi-head">
+                <span>每日日报</span>
+                <span class="kpi-dot tone-amber" aria-hidden="true"></span>
               </div>
-              <strong id="summary-time" class="metric-value">—</strong>
+              <strong id="summary-time" class="kpi-value">—</strong>
               <small id="timezone-label">Asia/Shanghai</small>
             </article>
 
-            <article class="metric-card">
-              <div class="metric-top">
-                <span class="metric-label">任务服务</span>
-                <span class="metric-icon tone-violet" aria-hidden="true">
-                  <svg viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-                </span>
+            <article class="kpi-card">
+              <div class="kpi-head">
+                <span>任务服务</span>
+                <span class="kpi-dot tone-violet" aria-hidden="true"></span>
               </div>
-              <strong id="service-state-card" class="metric-value">加载中</strong>
-              <small>{% if docker_mode %}容器内 Supervisor 托管{% else %}独立后台进程运行{% endif %}</small>
+              <strong id="service-state-card" class="kpi-value">加载中</strong>
+              <small>{% if docker_mode %}容器 Supervisor 托管{% else %}独立后台进程{% endif %}</small>
             </article>
           </div>
 
-          <div class="overview-columns">
-            <article class="card service-panel">
-              <div class="panel-heading">
+          <div class="overview-grid">
+            <article class="card activity-panel">
+              <div class="panel-head">
                 <div>
-                  <h2>任务服务控制</h2>
-                  <p class="muted">{% if docker_mode %}网页后台与监控任务由同一容器内的 Supervisor 管理，停止监控不会关闭本页面。{% else %}网页后台与任务服务独立运行，停止监控不会关闭本页面。{% endif %}</p>
+                  <h2>最近执行记录</h2>
+                  <p class="muted">展示最近 100 条日报与定时签到运行结果。</p>
                 </div>
-                <span id="service-panel-dot" class="status-pill off"><span class="pulse-dot"></span><span>离线</span></span>
-              </div>
-
-              <div class="service-actions">
-                <button type="button" data-service="start" class="btn-primary">启动服务</button>
-                <button type="button" data-service="restart" class="btn-secondary">重启服务</button>
-                <button type="button" data-service="stop" class="btn-danger-soft">停止服务</button>
-                <button type="button" data-service="logs" class="btn-ghost">查看最近日志</button>
-              </div>
-
-              <div id="service-output-wrap" class="terminal-wrap" hidden>
-                <div class="terminal-bar">
-                  <span>服务输出 / 最近日志</span>
-                  <div class="terminal-actions">
-                    <button type="button" id="copy-service-output" class="btn-mini">复制</button>
-                    <button type="button" id="close-service-output" class="btn-mini">收起</button>
+                <div class="panel-controls">
+                  <div class="segmented" id="runs-filter" role="tablist" aria-label="按类型筛选记录">
+                    <button type="button" data-runs-filter="all" class="is-active" role="tab" aria-selected="true">全部</button>
+                    <button type="button" data-runs-filter="checkin" role="tab" aria-selected="false">签到</button>
+                    <button type="button" data-runs-filter="summary" role="tab" aria-selected="false">日报</button>
                   </div>
                 </div>
-                <pre id="service-output"></pre>
               </div>
-
-              {% if docker_mode %}
-              <div class="update-row">
-                <div>
-                  <b>Docker 更新项目</b>
-                  <p>查看宿主机更新命令，或在服务器输入 <code>bu</code> 选择“6. 更新项目”。</p>
-                </div>
-                <button id="update-project" type="button" data-docker="true" class="btn-secondary">更新说明</button>
-              </div>
-              {% else %}
-              <div class="update-row">
-                <div>
-                  <b>保持 TG-Butler 最新</b>
-                  <p>更新代码与依赖，所有配置、会话和数据均保留；提交后约 10 秒自动刷新。</p>
-                </div>
-                <button id="update-project" type="button" class="btn-secondary">更新项目</button>
-              </div>
-              {% endif %}
-            </article>
-
-            <article class="card quick-panel">
-              <div class="panel-heading">
-                <div>
-                  <h2>快速入口</h2>
-                  <p class="muted">常用操作与向导直达。</p>
-                </div>
-              </div>
-              <div class="quick-links">
-                <button type="button" data-page="telegram" class="quick-tile">
-                  <span class="tile-icon tone-blue"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg></span>
-                  <b>Telegram 账号</b>
-                  <small>API 凭据、多账号与验证码登录</small>
-                </button>
-                <button type="button" data-page="lookup" class="quick-tile">
-                  <span class="tile-icon tone-teal"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span>
-                  <b>查找群组与 ID</b>
-                  <small>带缓存拉取群列表并一键添加</small>
-                </button>
-                <button type="button" data-page="groups" class="quick-tile">
-                  <span class="tile-icon tone-violet"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
-                  <b>监控群组</b>
-                  <small>关注用户与自定义筛选分流</small>
-                </button>
-                <button type="button" data-page="checkins" class="quick-tile">
-                  <span class="tile-icon tone-amber"><svg viewBox="0 0 24 24"><path d="M8 2v4M16 2v4M3 10h18"/><rect x="3" y="4" width="18" height="18" rx="2"/><path d="m9 16 2 2 4-4"/></svg></span>
-                  <b>定时签到</b>
-                  <small>每日命令、时间与回复匹配</small>
-                </button>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>日期</th>
+                      <th>类型</th>
+                      <th>任务 / 群组</th>
+                      <th>状态</th>
+                      <th>详情</th>
+                    </tr>
+                  </thead>
+                  <tbody id="runs"></tbody>
+                </table>
               </div>
             </article>
+
+            <div class="overview-side">
+              <article class="card service-panel">
+                <div class="panel-head">
+                  <div>
+                    <h2>服务控制</h2>
+                    <p class="muted">{% if docker_mode %}与网页同属 Supervisor 管理，停止监控不影响本后台。{% else %}与网页后台独立运行，修改配置保存后会自动重启生效。{% endif %}</p>
+                  </div>
+                  <span id="service-panel-dot" class="status-pill off"><span class="pulse-dot"></span><span>离线</span></span>
+                </div>
+
+                <div class="service-btn-grid">
+                  <button type="button" data-service="start" class="btn-primary">启动服务</button>
+                  <button type="button" data-service="restart" class="btn-secondary">重启服务</button>
+                  <button type="button" data-service="stop" class="btn-danger-soft">停止服务</button>
+                  <button type="button" data-service="logs" class="btn-ghost">查看日志</button>
+                </div>
+
+                <div id="service-output-wrap" class="terminal-wrap" hidden>
+                  <div class="terminal-bar">
+                    <span>服务输出 / 日志</span>
+                    <div class="terminal-actions">
+                      <button type="button" id="copy-service-output" class="btn-mini">复制</button>
+                      <button type="button" id="close-service-output" class="btn-mini">收起</button>
+                    </div>
+                  </div>
+                  <pre id="service-output"></pre>
+                </div>
+
+                {% if docker_mode %}
+                <div class="update-strip">
+                  <div>
+                    <b>Docker 项目更新</b>
+                    <small>在宿主机执行更新或运行 <code>bu</code> → 6</small>
+                  </div>
+                  <button id="update-project" type="button" data-docker="true" class="btn-secondary btn-sm">更新说明</button>
+                </div>
+                {% else %}
+                <div class="update-strip">
+                  <div>
+                    <b>版本更新</b>
+                    <small>拉取最新代码与依赖，保留全部配置与会话。</small>
+                  </div>
+                  <button id="update-project" type="button" class="btn-secondary btn-sm">更新项目</button>
+                </div>
+                {% endif %}
+              </article>
+
+              <article class="card">
+                <div class="panel-head">
+                  <div>
+                    <h2>账号与缓存状态</h2>
+                    <p class="muted">查询群组与成员已启用服务端 TTL 缓存，命中时不中断监控。</p>
+                  </div>
+                  <button type="button" data-page="telegram" class="btn-ghost btn-sm">管理</button>
+                </div>
+                <div id="overview-accounts" class="mini-account-list"></div>
+              </article>
+            </div>
           </div>
-
-          <article class="card activity-panel">
-            <div class="panel-heading">
-              <div>
-                <h2>最近执行记录</h2>
-                <p class="muted">展示最近 100 条日报与定时签到任务的处理状态。</p>
-              </div>
-              <div class="panel-controls">
-                <div class="segmented" id="runs-filter" role="tablist" aria-label="按类型筛选记录">
-                  <button type="button" data-runs-filter="all" class="is-active" role="tab" aria-selected="true">全部</button>
-                  <button type="button" data-runs-filter="checkin" role="tab" aria-selected="false">签到</button>
-                  <button type="button" data-runs-filter="summary" role="tab" aria-selected="false">日报</button>
-                </div>
-                <button type="button" data-page="summary" class="btn-secondary btn-sm">日报设置</button>
-              </div>
-            </div>
-            <div class="table-scroll">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>日期</th>
-                    <th>类型</th>
-                    <th>任务 / 群组</th>
-                    <th>状态</th>
-                    <th>说明</th>
-                  </tr>
-                </thead>
-                <tbody id="runs"></tbody>
-              </table>
-            </div>
-          </article>
         </section>
 
-        <!-- TELEGRAM ACCOUNTS -->
-        <section data-section="telegram" class="page-section two-col" hidden>
-          <article class="card span-2">
-            <div class="panel-heading">
-              <div>
-                <h2>Telegram 账号列表</h2>
-                <p class="muted">每个账号维护独立的 Telethon 登录会话，可为不同群组和签到任务分别指派负责账号。</p>
-              </div>
-              <button id="add-account" type="button" class="btn-primary btn-sm">＋ 添加账号</button>
-            </div>
-            <div id="account-list" class="account-list"></div>
-          </article>
-
-          <article class="card">
-            <div class="panel-heading">
-              <div>
-                <h2>应用凭据（API ID / HASH）</h2>
-                <p class="muted">用于个人账号登录，读取已加入群消息与发送签到命令（与通知机器人 Token 不同）。</p>
-              </div>
-            </div>
-            <form id="application-form" class="form-stack">
-              <div class="form-grid">
-                <label>API ID
-                  <input name="TG_API_ID" inputmode="numeric" placeholder="例如 12345678" required>
-                  <small>访问 <a href="https://my.telegram.org" target="_blank" rel="noreferrer">my.telegram.org</a> → API development tools 获取。</small>
-                </label>
-                <label>API HASH
-                  <div class="password-field">
-                    <input name="TG_API_HASH" type="password" autocomplete="new-password">
-                    <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
-                  </div>
-                  <small>首次必填；已保存后留空即可保留原值。</small>
-                </label>
-              </div>
-              <div class="form-actions">
-                <button type="submit" class="btn-primary">保存应用凭据</button>
-              </div>
-            </form>
-          </article>
-
-          <article class="card">
-            <div class="panel-heading">
-              <div>
-                <h2>登录 Telegram 账号</h2>
-                <p class="muted">先保存应用凭据，再按步骤完成验证码验证。单次验证流程 5 分钟内有效。</p>
-              </div>
-              <span id="login-countdown" class="cache-pill" hidden></span>
-            </div>
-
-            <div class="form-stack">
-              <label>选择目标账号
-                <select id="login-account"></select>
-              </label>
-
-              <div class="step-grid">
-                <form id="send-code-form" class="step-box">
-                  <div class="step-header"><span class="step-num">1</span><strong>发送验证码</strong></div>
-                  <label>手机号（含国际区号）
-                    <input name="phone" type="tel" placeholder="+8613800000000" required>
-                  </label>
-                  <button type="submit" class="btn-primary btn-sm">获取验证码</button>
-                </form>
-
-                <form id="verify-code-form" class="step-box">
-                  <div class="step-header"><span class="step-num">2</span><strong>提交验证码</strong></div>
-                  <label>Telegram 验证码
-                    <input name="code" autocomplete="one-time-code" placeholder="5 位数字验证码" required>
-                  </label>
-                  <button type="submit" class="btn-secondary btn-sm">验证并登录</button>
-                </form>
-              </div>
-
-              <form id="password-form" class="step-box step-2fa" hidden>
-                <div class="step-header"><span class="step-num">3</span><strong>两步验证密码</strong></div>
-                <label>两步验证密码（不会保存到配置文件）
-                  <div class="password-field">
-                    <input name="password" type="password" autocomplete="off" required>
-                    <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
-                  </div>
-                </label>
-                <button type="submit" class="btn-primary btn-sm">完成两步验证</button>
-              </form>
-
-              <p id="telegram-status" class="hint">手机号、验证码及两步验证密码仅用于本次登录。公网访问请务必通过 HTTPS 或 SSH 隧道。</p>
-            </div>
-          </article>
-
-          <article class="card span-2">
-            <div class="panel-heading">
-              <div>
-                <h2>导入历史消息</h2>
-                <p class="muted">将最近若干完整自然日（不含今天）的群消息导入本地数据库，按消息 ID 自动去重，单次最多扫描 5000 条。</p>
-              </div>
-              <button type="button" data-page="lookup" class="btn-ghost btn-sm">去查找群组 ID →</button>
-            </div>
-            <form id="history-form" class="form-inline-grid">
-              <label>导入账号
-                <select id="history-account"></select>
-              </label>
-              <label>群组数字 ID
-                <input name="chat_id" list="cached-dialogs-list" placeholder="-1001234567890" required>
-              </label>
-              <label>导入自然日数（1–30）
-                <input name="days" type="number" min="1" max="30" value="1" required>
-              </label>
-              <div class="inline-btn-wrap">
-                <button type="submit" class="btn-secondary">开始导入</button>
-              </div>
-            </form>
-            <p id="history-status" class="hint">默认导入前一天，适合立即生成测试日报。群组 ID 可在「查找群组与 ID」页拉取，已缓存的群组会自动出现在输入框下拉建议中。</p>
-          </article>
-        </section>
-
-        <!-- LOOKUP WORKBENCH -->
-        <section data-section="lookup" class="page-section" hidden>
-          <article class="card">
-            <div class="panel-heading">
-              <div>
-                <h2>账号群组与成员工作台</h2>
-                <p class="muted">读取群组列表、成员或解析链接/用户名。结果自动缓存 10–15 分钟，重复查看或核对 ID 时不中断任务服务。</p>
-              </div>
-              <span id="lookup-cache-badge" class="cache-pill" hidden></span>
-            </div>
-
-            <div class="lookup-toolbar">
-              <label class="toolbar-select">读取账号
-                <select id="lookup-account"></select>
-              </label>
-              <div class="toolbar-actions">
-                <button id="dialogs" type="button" class="btn-primary">读取群组列表</button>
-                <button id="dialogs-refresh" type="button" class="btn-secondary" title="跳过缓存，重新连接 Telegram 获取最新群组">强制实时刷新</button>
-              </div>
-            </div>
-
-            <div class="lookup-forms">
-              <form id="group-resolve-form" class="sub-card">
-                <label>公开群组链接或 @用户名
-                  <div class="field-action">
-                    <input name="reference" placeholder="https://t.me/example 或 @example" required>
-                    <input type="hidden" name="kind" value="group">
-                    <button type="submit" class="btn-secondary">查群组 ID</button>
-                  </div>
-                </label>
-              </form>
-
-              <form id="user-resolve-form" class="sub-card">
-                <label>用户 @用户名
-                  <div class="field-action">
-                    <input name="reference" placeholder="@username" required>
-                    <input type="hidden" name="kind" value="user">
-                    <button type="submit" class="btn-secondary">查用户 ID</button>
-                  </div>
-                </label>
-              </form>
-
-              <form id="members-form" class="sub-card span-2">
-                <label>读取群组前 200 位成员
-                  <div class="field-action">
-                    <input name="chat_id" list="cached-dialogs-list" placeholder="输入群组数字 ID，例如 -1001234567890" required>
-                    <button type="submit" class="btn-secondary">读取成员</button>
-                  </div>
-                </label>
-              </form>
-            </div>
-
-            <p class="hint">公开群组链接和用户名需账号可访问，私密邀请链接无法直接解析。点击下方结果行右侧按钮，可一键复制 ID、添加到监控群组或创建定时签到。</p>
-
-            <div id="lookup-results-panel" class="results-panel" hidden>
-              <div class="results-header">
-                <div class="results-title-group">
-                  <h3 id="lookup-results-title">查询结果</h3>
-                  <span id="lookup-results-count" class="count-pill">0</span>
-                </div>
-                <div class="results-tools">
-                  <input id="lookup-filter" type="search" class="search-input" placeholder="筛选名称、ID 或 @用户名…">
-                  <button id="lookup-refresh-current" type="button" class="btn-secondary btn-sm">强制刷新当前</button>
-                  <button id="lookup-clear-view" type="button" class="btn-ghost btn-sm">清空视图</button>
-                </div>
-              </div>
-              <div id="lookup-list" class="lookup-list"></div>
-            </div>
-            <pre id="telegram-items" hidden></pre>
-          </article>
-        </section>
-
-        <!-- GROUPS -->
+        <!-- MONITORED GROUPS (MASTER-DETAIL WORKBENCH) -->
         <section data-section="groups" class="page-section" hidden>
-          <article class="card">
-            <div class="panel-heading">
-              <div>
-                <h2>监控群组</h2>
-                <p class="muted">管理已加入的群组监控、关注用户及双机器人通知分流策略。</p>
+          <div class="workbench-shell">
+            <div class="workbench-toolbar card">
+              <div class="toolbar-copy">
+                <h2>监控群组工作台</h2>
+                <p class="muted">在编辑器内直接选取群组、群成员或解析 <code>@用户名</code>，无需切页查找 ID。</p>
               </div>
-              <div class="panel-controls">
-                <input id="group-search" type="search" class="search-input" placeholder="搜索群组名或 ID…">
-                <button id="toggle-all-groups" type="button" class="btn-ghost btn-sm">全部折叠</button>
-                <button id="add-group" type="button" class="btn-primary btn-sm">＋ 添加群组</button>
+              <div class="toolbar-cta">
+                <button id="add-group-from-dialogs" type="button" class="btn-primary btn-sm">＋ 从账号群组添加</button>
+                <button id="add-group" type="button" class="btn-secondary btn-sm">手动填写新建</button>
+                <button id="save-groups" type="button" class="btn-primary btn-sm">保存配置</button>
               </div>
             </div>
 
-            <p class="hint">筛选关闭时，「关注-日报机器人」推送关注用户的每条发言；开启后，「自定义机器人」推送命中关键词、图片、链接或优惠码规则的消息并附带原消息（多条件为“或”关系）。</p>
+            <div class="workbench-split" id="groups-workbench">
+              <aside class="workbench-list-pane card">
+                <div class="pane-search-bar">
+                  <input id="group-search" type="search" placeholder="搜索群名、ID 或关注用户…">
+                  <div class="segmented segmented-sm" id="group-status-filter">
+                    <button type="button" data-group-filter="all" class="is-active">全部</button>
+                    <button type="button" data-group-filter="enabled">启用</button>
+                    <button type="button" data-group-filter="disabled">停用</button>
+                  </div>
+                </div>
+                <div id="group-list" class="workbench-items"></div>
+              </aside>
 
-            <div id="group-list" class="record-list"></div>
-
-            <div class="section-footer-actions">
-              <button id="save-groups" type="button" class="btn-primary">保存群组设置</button>
+              <div class="workbench-detail-pane card" id="group-detail-pane">
+                <div id="group-editor-mount"></div>
+              </div>
             </div>
-          </article>
+          </div>
         </section>
 
-        <!-- CHECKINS -->
+        <!-- CHECKINS (MASTER-DETAIL WORKBENCH) -->
         <section data-section="checkins" class="page-section" hidden>
-          <article class="card">
-            <div class="panel-heading">
-              <div>
-                <h2>定时签到</h2>
-                <p class="muted">按运行设置中的时区每天发送一次签到命令，并可选监听群内机器人回复进行成功确认。</p>
+          <div class="workbench-shell">
+            <div class="workbench-toolbar card">
+              <div class="toolbar-copy">
+                <h2>定时签到任务</h2>
+                <p class="muted">按运行设置时区每日触发一次；可直接选择签到群组与回复机器人。</p>
               </div>
-              <div class="panel-controls">
-                <input id="checkin-search" type="search" class="search-input" placeholder="搜索任务名或群 ID…">
-                <button id="toggle-all-checkins" type="button" class="btn-ghost btn-sm">全部折叠</button>
-                <button id="add-checkin" type="button" class="btn-primary btn-sm">＋ 添加签到</button>
+              <div class="toolbar-cta">
+                <button id="add-checkin-from-dialogs" type="button" class="btn-primary btn-sm">＋ 从群组创建签到</button>
+                <button id="add-checkin" type="button" class="btn-secondary btn-sm">手动新建</button>
+                <button id="save-checkins" type="button" class="btn-primary btn-sm">保存配置</button>
               </div>
             </div>
 
-            <p class="hint">群组 ID 与回复机器人 ID 可在「查找群组与 ID」页查询。同一任务名称每天仅执行一次，修改名称会视为新任务；测试签到真实发送命令，但不占用当天正式签到次数。</p>
+            <div class="workbench-split" id="checkins-workbench">
+              <aside class="workbench-list-pane card">
+                <div class="pane-search-bar">
+                  <input id="checkin-search" type="search" placeholder="搜索任务名、命令或群 ID…">
+                </div>
+                <div id="checkin-list" class="workbench-items"></div>
+              </aside>
 
-            <div id="checkin-list" class="record-list"></div>
-
-            <div class="section-footer-actions">
-              <button id="save-checkins" type="button" class="btn-primary">保存签到设置</button>
+              <div class="workbench-detail-pane card" id="checkin-detail-pane">
+                <div id="checkin-editor-mount"></div>
+              </div>
             </div>
-          </article>
+          </div>
         </section>
 
         <!-- SUMMARY & AI -->
         <section data-section="summary" class="page-section two-col" hidden>
-          <article class="card span-2">
-            <div class="panel-heading">
+          <article class="card">
+            <div class="panel-head">
               <div>
                 <h2>每日日报与 AI 摘要</h2>
-                <p class="muted">汇总前一自然日的本地群聊消息。默认输出数量统计与摘录；配置兼容 OpenAI 的接口后自动生成结构化话题总结。</p>
+                <p class="muted">汇总前一自然日已启用日报的群聊消息，支持任意兼容 OpenAI 的接口。</p>
               </div>
               <span id="ai-models-cache-badge" class="cache-pill" hidden></span>
             </div>
@@ -597,11 +374,11 @@
                 </label>
                 <label>发送时间
                   <input name="at" type="time" required>
-                  <small>按运行设置中的时区，汇总前一个完整自然日。</small>
+                  <small>按运行设置中的时区触发。</small>
                 </label>
                 <label class="span-2">AI 接口地址（可选）
                   <input name="api_url" type="url" placeholder="https://服务商地址 或 /v1/chat/completions">
-                  <small>支持 OpenAI Responses 与 Chat Completions 格式；填写站点根地址会自动尝试标准路径。</small>
+                  <small>留空则使用本地消息统计与摘录；支持 Responses 与 Chat Completions。</small>
                 </label>
                 <label class="span-2">模型名称（可选）
                   <div class="field-action">
@@ -611,16 +388,13 @@
                     <button type="button" id="fetch-models" class="btn-secondary">读取模型</button>
                     <button type="button" id="refresh-models" class="btn-ghost" title="跳过缓存强制重新拉取模型列表">强制刷新</button>
                   </div>
-                  <input name="model" id="summary-model-manual" autocomplete="off" placeholder="也可手动填写模型名，例如 gpt-5.5 / deepseek-chat">
-                  <small>读取后的模型列表自动缓存，切换页面或保存设置不会丢失。与接口地址同时填写，留空则使用本地摘录。</small>
+                  <input name="model" id="summary-model-manual" autocomplete="off" placeholder="或直接填写模型名，例如 gpt-5.5 / deepseek-chat">
                 </label>
-                <label>AI 最多输入消息数
+                <label>最多输入消息数
                   <input name="max_messages" type="number" min="1" max="10000" required>
-                  <small>仅选取最近的消息，日报中会注明实际输入条数。</small>
                 </label>
-                <label>AI 最多输入字符数
+                <label>最多输入字符数
                   <input name="max_chars" type="number" min="1000" max="200000" required>
-                  <small>限制单次摘要上下文体积与调用成本。</small>
                 </label>
               </div>
 
@@ -632,27 +406,25 @@
             </form>
           </article>
 
-          <article class="card span-2">
-            <div class="panel-heading">
+          <article class="card">
+            <div class="panel-head">
               <div>
                 <h2>AI 服务密钥</h2>
-                <p class="muted">仅存储在服务器 <code>.env</code> 文件中，永不回传至浏览器。</p>
+                <p class="muted">仅存于服务器 <code>.env</code> 文件，永不回传至浏览器。</p>
               </div>
             </div>
             <form id="ai-form" class="form-stack">
-              <div class="form-grid">
-                <label>API Key（可选）
-                  <div class="password-field">
-                    <input name="SUMMARY_API_KEY" type="password" autocomplete="new-password">
-                    <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
-                  </div>
-                  <small>在你选择的 AI 服务商控制台申请；留空保留已保存密钥。</small>
-                </label>
-                <label class="check">
-                  <span>清除已保存的 AI 密钥</span>
-                  <input name="clear_key" type="checkbox">
-                </label>
-              </div>
+              <label>API Key（可选）
+                <div class="password-field">
+                  <input name="SUMMARY_API_KEY" type="password" autocomplete="new-password">
+                  <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
+                </div>
+                <small>留空表示保留服务器当前已保存的密钥。</small>
+              </label>
+              <label class="check">
+                <span>清除已保存的 AI 密钥</span>
+                <input name="clear_key" type="checkbox">
+              </label>
               <div class="form-actions">
                 <button type="submit" class="btn-primary">保存 AI 密钥</button>
               </div>
@@ -663,10 +435,10 @@
         <!-- MEDIA & EMBY -->
         <section data-section="media" class="page-section two-col" hidden>
           <article class="card settings-media span-2">
-            <div class="panel-heading">
+            <div class="panel-head">
               <div>
                 <h2>视频下载与 Emby 暂存（先看后存）</h2>
-                <p class="muted">将喜欢的 TG 视频自动下载到 Emby 临时媒体库目录，支持先在 Emby 预览，再决定删除、本地保留或归档至 Google Drive。</p>
+                <p class="muted">将频道/群组视频下载到 Emby 临时媒体库目录，支持先看再删或归档至 Google Drive。</p>
               </div>
             </div>
             <form id="media-download-form" class="form-stack">
@@ -681,7 +453,7 @@
                 </label>
                 <label>负责下载的账号
                   <select name="account_id" id="media-account-select"></select>
-                  <small>链接无权访问时会自动尝试其他已连接账号。</small>
+                  <small>链接无权访问时自动尝试其他已登录账号。</small>
                 </label>
                 <label>最大并发下载数
                   <input name="max_concurrent" type="number" min="1" max="5" required>
@@ -689,12 +461,17 @@
                 </label>
                 <label class="span-2">视频保存目录（Emby 临时库路径）
                   <input name="download_dir" placeholder="/Aurora/TG-Inbox" required>
-                  <small>支持绝对路径（如 <code>/Aurora/TG-Inbox</code>）或相对数据目录；systemd 服务需允许写入该路径。</small>
+                  <small>支持绝对路径或相对数据目录；systemd 服务需具备写权限。</small>
                 </label>
-                <label class="span-2">监听转发的私人频道 / 群组 ID（可选）
-                  <input name="watch_chat_ids" list="cached-dialogs-list" placeholder="-1001234567890, -1009876543210">
-                  <small>多个 ID 用英文逗号分隔；把喜欢的视频转发到这些频道/群组时会自动下载。也可在媒体机器人内发送 <code>/watch add &lt;ID&gt;</code>。</small>
-                </label>
+                <div class="span-2 field-block">
+                  <div class="field-block-head">
+                    <span>监听转发的私人频道 / 群组（可选）</span>
+                    <button type="button" id="media-pick-chats" class="btn-secondary btn-sm">从群组/频道选取</button>
+                  </div>
+                  <div id="media-watch-chips" class="chip-list"></div>
+                  <input name="watch_chat_ids" id="media-watch-input" placeholder="输入数字 ID（逗号分隔）或点击上方按钮选取，例如 -1001234567890">
+                  <small>把视频转发到这些频道/群组时会自动下载，也可向媒体机器人发送 <code>/watch add &lt;ID&gt;</code>。</small>
+                </div>
               </div>
               <div class="form-actions">
                 <button type="submit" class="btn-primary">保存媒体与 Emby 设置</button>
@@ -702,181 +479,335 @@
             </form>
           </article>
 
-          <article class="card settings-media-bot span-2">
-            <div class="panel-heading">
+          <article class="card settings-media-bot">
+            <div class="panel-head">
               <div>
                 <h2>专属媒体下载机器人（可选）</h2>
-                <p class="muted">独立接收你的 <code>t.me</code> 消息链接（含禁止转发频道与相册）或频道视频转发，并单独发送下载结果通知，不打扰关注-日报机器人。</p>
+                <p class="muted">单独接收 <code>t.me</code> 链接与视频转发，不打扰「关注-日报机器人」。</p>
               </div>
             </div>
             <form id="media-notification-form" class="form-stack">
-              <div class="form-grid">
-                <label>Bot Token
-                  <div class="password-field">
-                    <input name="TG_MEDIA_BOT_TOKEN" type="password" autocomplete="new-password">
-                    <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
-                  </div>
-                  <small>在 @BotFather 新建专属机器人后填入，留空保留已保存 Token。</small>
-                </label>
-                <label>管理员用户 ID
-                  <input name="TG_MEDIA_NOTIFY_CHAT_ID" inputmode="numeric" placeholder="你的数字用户 ID">
-                  <small>仅接受该用户向媒体机器人发出的链接、转发与控制命令。</small>
-                </label>
-                <label class="check span-2">
-                  <span>停用并清除专属媒体机器人</span>
-                  <input name="clear_media" type="checkbox">
-                </label>
-              </div>
+              <label>Bot Token
+                <div class="password-field">
+                  <input name="TG_MEDIA_BOT_TOKEN" type="password" autocomplete="new-password">
+                  <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
+                </div>
+                <small>在 @BotFather 新建机器人后填入，留空保留原值。</small>
+              </label>
+              <label>管理员用户 ID
+                <input name="TG_MEDIA_NOTIFY_CHAT_ID" inputmode="numeric" placeholder="你的数字用户 ID">
+                <small>仅接受该用户发送的链接、转发与控制命令。</small>
+              </label>
+              <label class="check">
+                <span>停用并清除专属媒体机器人</span>
+                <input name="clear_media" type="checkbox">
+              </label>
               <div class="form-actions">
                 <button type="submit" class="btn-primary">保存专属机器人</button>
                 <button type="button" id="media-notify-test" class="btn-secondary">发送测试通知</button>
               </div>
             </form>
-            <p class="hint">使用前请先向新机器人发送一次 <code>/start</code>。未配置专属机器人时，链接触发与下载通知会自动回退到「关注-日报机器人」。</p>
+          </article>
+
+          <article class="card">
+            <div class="panel-head">
+              <div>
+                <h2>先看后存工作流</h2>
+                <p class="muted">配合 Emby、FileBrowser 与 Google Drive 使用。</p>
+              </div>
+            </div>
+            <ol class="workflow-steps">
+              <li>
+                <strong>触发下载</strong>
+                <span>向媒体机器人发送 <code>t.me/...</code> 链接、<code>/dl 链接</code>，或直接将视频转发给机器人 / 监听频道。</span>
+              </li>
+              <li>
+                <strong>Emby 预览</strong>
+                <span>Emby 临时媒体库直接扫描保存目录（如 <code>/Aurora/TG-Inbox</code>），下载完成即可在线观看。</span>
+              </li>
+              <li>
+                <strong>筛选归档</strong>
+                <span>不保留的在 FileBrowser 直接删除；想永久存档的移入 <code>_to_gdrive</code> 并运行 <code>tg-archive-to-drive.sh</code>。</span>
+              </li>
+            </ol>
+          </article>
+        </section>
+
+        <!-- TELEGRAM ACCOUNTS -->
+        <section data-section="telegram" class="page-section two-col" hidden>
+          <article class="card span-2">
+            <div class="panel-head">
+              <div>
+                <h2>Telegram 账号会话</h2>
+                <p class="muted">支持多账号会话隔离，可为不同群组、签到任务和媒体下载分别指派账号。</p>
+              </div>
+              <button id="add-account" type="button" class="btn-primary btn-sm">＋ 添加账号</button>
+            </div>
+            <div id="account-list" class="account-list"></div>
+          </article>
+
+          <article class="card">
+            <div class="panel-head">
+              <div>
+                <h2>应用凭据（API ID / HASH）</h2>
+                <p class="muted">用于个人账号登录（与通知机器人 Token 不同）。</p>
+              </div>
+            </div>
+            <form id="application-form" class="form-stack">
+              <label>API ID
+                <input name="TG_API_ID" inputmode="numeric" placeholder="例如 12345678" required>
+                <small>在 <a href="https://my.telegram.org" target="_blank" rel="noreferrer">my.telegram.org</a> → API development tools 创建获取。</small>
+              </label>
+              <label>API HASH
+                <div class="password-field">
+                  <input name="TG_API_HASH" type="password" autocomplete="new-password">
+                  <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
+                </div>
+                <small>首次必填；已保存后留空即可保留原值。</small>
+              </label>
+              <div class="form-actions">
+                <button type="submit" class="btn-primary">保存应用凭据</button>
+              </div>
+            </form>
+          </article>
+
+          <article class="card">
+            <div class="panel-head">
+              <div>
+                <h2>登录 Telegram 账号</h2>
+                <p class="muted">先保存应用凭据，再按步骤完成验证码验证（5 分钟内有效）。</p>
+              </div>
+              <span id="login-countdown" class="cache-pill" hidden></span>
+            </div>
+
+            <div class="form-stack">
+              <label>选择目标账号
+                <select id="login-account"></select>
+              </label>
+
+              <div class="step-grid">
+                <form id="send-code-form" class="step-box">
+                  <div class="step-header"><span class="step-num">1</span><strong>获取验证码</strong></div>
+                  <label>手机号（含国际区号）
+                    <input name="phone" type="tel" placeholder="+8613800000000" required>
+                  </label>
+                  <button type="submit" class="btn-primary btn-sm">发送验证码</button>
+                </form>
+
+                <form id="verify-code-form" class="step-box">
+                  <div class="step-header"><span class="step-num">2</span><strong>提交验证码</strong></div>
+                  <label>Telegram 验证码
+                    <input name="code" autocomplete="one-time-code" placeholder="5 位数字验证码" required>
+                  </label>
+                  <button type="submit" class="btn-secondary btn-sm">验证并登录</button>
+                </form>
+              </div>
+
+              <form id="password-form" class="step-box step-2fa" hidden>
+                <div class="step-header"><span class="step-num">3</span><strong>两步验证密码</strong></div>
+                <label>两步验证密码（不会保存）
+                  <div class="password-field">
+                    <input name="password" type="password" autocomplete="off" required>
+                    <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
+                  </div>
+                </label>
+                <button type="submit" class="btn-primary btn-sm">完成两步验证</button>
+              </form>
+
+              <p id="telegram-status" class="inline-note">手机号与验证码仅用于本次会话认证，公网部署建议通过 HTTPS 或 SSH 隧道访问。</p>
+            </div>
           </article>
 
           <article class="card span-2">
-            <div class="panel-heading">
+            <div class="panel-head">
               <div>
-                <h2>先看后存工作流说明</h2>
-                <p class="muted">配合 Emby、FileBrowser 与 Google Drive 使用，零本地电脑占用。</p>
+                <h2>导入历史消息</h2>
+                <p class="muted">导入最近若干完整自然日（不含今天）的群消息到本地数据库，按消息 ID 自动去重（最多扫描 5000 条）。</p>
               </div>
             </div>
-            <p class="hint">1. <strong>触发下载</strong>：向专属媒体机器人发送 <code>t.me/...</code> 链接、发送 <code>/dl 链接</code>、直接把频道视频帖子转发给机器人，或把视频转发到上面填写的私人收藏频道，视频会自动原子写入保存目录。</p>
-            <p class="hint">2. <strong>Emby 先看</strong>：Emby 临时媒体库直接扫描保存目录（如 <code>/Aurora/TG-Inbox</code>），下载完成即可在线观看。</p>
-            <p class="hint">3. <strong>筛选去留</strong>：不留的直接在 FileBrowser 删掉；想永久存入 Google Drive 5T 的拖进 <code>_to_gdrive</code> 后执行归档脚本（<code>tg-archive-to-drive.sh</code>），即可转存并在 Emby 云盘库观看。</p>
+            <form id="history-form" class="form-inline-grid">
+              <label>导入账号
+                <select id="history-account"></select>
+              </label>
+              <label>群组数字 ID
+                <div class="field-action">
+                  <input name="chat_id" id="history-chat-id" placeholder="-1001234567890" required>
+                  <button type="button" id="history-pick-group" class="btn-secondary">选择群组</button>
+                </div>
+              </label>
+              <label>自然日数（1–30）
+                <input name="days" type="number" min="1" max="30" value="1" required>
+              </label>
+              <div class="inline-btn-wrap">
+                <button type="submit" class="btn-primary">开始导入</button>
+              </div>
+            </form>
+            <p id="history-status" class="inline-note">默认导入前一天消息，适合立即生成测试日报。</p>
+          </article>
+        </section>
+
+        <!-- LOOKUP DIRECTORY -->
+        <section data-section="lookup" class="page-section" hidden>
+          <article class="card">
+            <div class="panel-head">
+              <div>
+                <h2>群组与 ID 库</h2>
+                <p class="muted">集中浏览账号已加入群组、读取成员或解析链接；监控群组与签到页面也已内置直选器，此处可作为批量工具台使用。</p>
+              </div>
+              <span id="lookup-cache-badge" class="cache-pill" hidden></span>
+            </div>
+
+            <div class="lookup-toolbar">
+              <label class="toolbar-select">查询账号
+                <select id="lookup-account"></select>
+              </label>
+              <div class="toolbar-actions">
+                <button id="dialogs" type="button" class="btn-primary">读取群组列表</button>
+                <button id="dialogs-refresh" type="button" class="btn-secondary" title="跳过缓存实时连接 Telegram 拉取">强制刷新群列表</button>
+              </div>
+            </div>
+
+            <div class="lookup-forms">
+              <form id="group-resolve-form" class="sub-card">
+                <label>公开群组链接或 @用户名
+                  <div class="field-action">
+                    <input name="reference" placeholder="https://t.me/example 或 @example" required>
+                    <input type="hidden" name="kind" value="group">
+                    <button type="submit" class="btn-secondary">解析群组</button>
+                  </div>
+                </label>
+              </form>
+
+              <form id="user-resolve-form" class="sub-card">
+                <label>用户 @用户名
+                  <div class="field-action">
+                    <input name="reference" placeholder="@username" required>
+                    <input type="hidden" name="kind" value="user">
+                    <button type="submit" class="btn-secondary">解析用户</button>
+                  </div>
+                </label>
+              </form>
+
+              <form id="members-form" class="sub-card span-2">
+                <label>读取群组前 200 位成员
+                  <div class="field-action">
+                    <input name="chat_id" placeholder="输入群组数字 ID，例如 -1001234567890" required>
+                    <button type="submit" class="btn-secondary">读取成员</button>
+                  </div>
+                </label>
+              </form>
+            </div>
+
+            <div id="lookup-results-panel" class="results-panel" hidden>
+              <div class="results-header">
+                <div class="results-title-group">
+                  <h3 id="lookup-results-title">查询结果</h3>
+                  <span id="lookup-results-count" class="count-pill">0</span>
+                </div>
+                <div class="results-tools">
+                  <input id="lookup-filter" type="search" class="search-input" placeholder="筛选名称、ID 或 @用户名…">
+                  <button id="lookup-refresh-current" type="button" class="btn-secondary btn-sm">强制刷新当前</button>
+                  <button id="lookup-clear-view" type="button" class="btn-ghost btn-sm">清空</button>
+                </div>
+              </div>
+              <div id="lookup-list" class="lookup-list"></div>
+            </div>
           </article>
         </section>
 
         <!-- SETTINGS -->
-        <section data-section="settings" class="page-section two-col" hidden>
-          <article class="card settings-runtime">
-            <div class="panel-heading">
-              <div>
-                <h2>运行设置</h2>
-                <p class="muted">决定签到调度时间、日报日期边界与消息留存周期。</p>
-              </div>
-            </div>
-            <form id="system-form" class="form-stack">
-              <div class="form-grid">
-                <label>时区（IANA）
-                  <input name="timezone" placeholder="Asia/Shanghai" required>
-                  <small>例如 Asia/Shanghai、UTC、America/New_York。</small>
-                </label>
-                <label>消息保留天数
-                  <input name="retention_days" type="number" min="1" max="3650" required>
-                  <small>超期消息在启动及每日 03:30 自动清理。</small>
-                </label>
-                <label class="span-2">实时通知队列容量
-                  <input name="queue_size" type="number" min="1" max="10000" required>
-                  <small>突发消息过多时用于缓冲待发提醒；已入库消息不会丢失。</small>
-                </label>
-              </div>
-              <div class="form-actions">
-                <button type="submit" class="btn-primary">保存运行设置</button>
-              </div>
-            </form>
-            <p class="hint">{% if docker_mode %}Docker 部署默认监听 0.0.0.0:15678；HTTPS Cookie 请按 README 中的命令配置。{% else %}网页监听地址、端口与 HTTPS Cookie 请在 <code>bu</code> → 1 网页后台 → 3 监听设置 中管理。公网访问请配置 HTTPS。{% endif %}</p>
-          </article>
+        <section data-section="settings" class="page-section" hidden>
+          <div class="settings-tabs" role="tablist" aria-label="系统设置分类">
+            <button type="button" data-settings-tab="runtime" class="is-active" role="tab" aria-selected="true">运行与通知</button>
+            <button type="button" data-settings-tab="backups" role="tab" aria-selected="false">备份与恢复</button>
+            <button type="button" data-settings-tab="security" role="tab" aria-selected="false">安全与缓存</button>
+          </div>
 
-          <article class="card settings-admin">
-            <div class="panel-heading">
-              <div>
-                <h2>管理员账户</h2>
-                <p class="muted">单管理员模式，与 {% if docker_mode %}Docker Compose{% else %}<code>bu</code>{% endif %} 共用同一账户。修改后所有网页会话立即失效。</p>
-              </div>
-            </div>
-            <form id="admin-form" class="form-stack">
-              <label>当前管理员密码
-                <div class="password-field">
-                  <input name="current_password" type="password" autocomplete="current-password" required>
-                  <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
+          <!-- Sub-tab 1: Runtime & Notification Bots -->
+          <div data-settings-pane="runtime" class="two-col">
+            <article class="card span-2">
+              <div class="panel-head">
+                <div>
+                  <h2>通知机器人</h2>
+                  <p class="muted">「关注-日报机器人」推送日报、签到与普通关注消息；「自定义机器人」负责筛选命中消息并复制原消息。使用前请先向机器人发送 <code>/start</code>。</p>
                 </div>
-              </label>
-              <div class="form-grid">
-                <label>新用户名
-                  <input name="username" autocomplete="username" minlength="3" maxlength="64" required>
-                  <small>3–64 位字母、数字或 _ . @ -</small>
-                </label>
-                <label>新密码
-                  <div class="password-field">
-                    <input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required>
-                    <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
-                  </div>
-                  <small>至少 12 个字符。</small>
-                </label>
-                <label class="span-2">确认新密码
-                  <div class="password-field">
-                    <input name="confirm_password" type="password" autocomplete="new-password" minlength="12" required>
-                    <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
-                  </div>
-                </label>
               </div>
-              <div class="form-actions">
-                <button type="submit" class="btn-primary">更新管理员并重新登录</button>
-              </div>
-            </form>
-          </article>
+              <div class="bot-grid">
+                <form id="monitor-notification-form" class="sub-card form-stack">
+                  <h3>关注-日报机器人</h3>
+                  <label>Bot Token
+                    <div class="password-field">
+                      <input name="TG_MONITOR_BOT_TOKEN" type="password" autocomplete="new-password">
+                      <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
+                    </div>
+                    <small>在 @BotFather 创建，留空保留原值。</small>
+                  </label>
+                  <label>接收通知的用户 ID
+                    <input name="TG_MONITOR_NOTIFY_CHAT_ID" inputmode="numeric" required>
+                  </label>
+                  <div class="form-actions">
+                    <button type="submit" class="btn-primary btn-sm">保存配置</button>
+                    <button type="button" id="monitor-notify-test" class="btn-secondary btn-sm">发送测试</button>
+                  </div>
+                </form>
 
-          <article class="card settings-notifications span-2">
-            <div class="panel-heading">
-              <div>
-                <h2>通知机器人</h2>
-                <p class="muted">「关注-日报机器人」负责日报、签到结果及普通关注消息；「自定义机器人」负责筛选命中的消息并复制原消息。使用前请先向两个机器人发送 /start。</p>
-              </div>
-            </div>
-            <div class="bot-grid">
-              <form id="monitor-notification-form" class="sub-card form-stack">
-                <h3>关注-日报机器人</h3>
-                <label>Bot Token
-                  <div class="password-field">
-                    <input name="TG_MONITOR_BOT_TOKEN" type="password" autocomplete="new-password">
-                    <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
+                <form id="report-notification-form" class="sub-card form-stack">
+                  <h3>自定义机器人</h3>
+                  <label>Bot Token
+                    <div class="password-field">
+                      <input name="TG_REPORT_BOT_TOKEN" type="password" autocomplete="new-password">
+                      <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
+                    </div>
+                    <small>需将此机器人拉入目标群组并赋予读消息权限。</small>
+                  </label>
+                  <label>接收通知的用户 ID
+                    <input name="TG_REPORT_NOTIFY_CHAT_ID" inputmode="numeric" required>
+                  </label>
+                  <div class="form-actions">
+                    <button type="submit" class="btn-primary btn-sm">保存配置</button>
+                    <button type="button" id="report-notify-test" class="btn-secondary btn-sm">发送测试</button>
                   </div>
-                  <small>在 @BotFather 创建，留空保留已保存的值。</small>
-                </label>
-                <label>接收通知的用户 ID
-                  <input name="TG_MONITOR_NOTIFY_CHAT_ID" inputmode="numeric" required>
-                  <small>填写接收消息的数字用户 ID。</small>
-                </label>
+                </form>
+              </div>
+            </article>
+
+            <article class="card span-2">
+              <div class="panel-head">
+                <div>
+                  <h2>运行参数</h2>
+                  <p class="muted">决定签到调度时间、日报日期边界、消息留存周期与通知缓冲队列。</p>
+                </div>
+              </div>
+              <form id="system-form" class="form-stack">
+                <div class="form-grid three-col">
+                  <label>时区（IANA）
+                    <input name="timezone" placeholder="Asia/Shanghai" required>
+                  </label>
+                  <label>消息保留天数
+                    <input name="retention_days" type="number" min="1" max="3650" required>
+                  </label>
+                  <label>通知队列容量
+                    <input name="queue_size" type="number" min="1" max="10000" required>
+                  </label>
+                </div>
                 <div class="form-actions">
-                  <button type="submit" class="btn-primary btn-sm">保存配置</button>
-                  <button type="button" id="monitor-notify-test" class="btn-secondary btn-sm">发送测试</button>
+                  <button type="submit" class="btn-primary">保存运行设置</button>
                 </div>
               </form>
+              <p class="inline-note">{% if docker_mode %}Docker 部署默认监听 0.0.0.0:15678；HTTPS Cookie 请按 README 命令配置。{% else %}网页监听地址与 HTTPS Cookie 请在 <code>bu</code> → 1 网页后台 → 3 监听设置 中管理。{% endif %}</p>
+            </article>
+          </div>
 
-              <form id="report-notification-form" class="sub-card form-stack">
-                <h3>自定义机器人</h3>
-                <label>Bot Token
-                  <div class="password-field">
-                    <input name="TG_REPORT_BOT_TOKEN" type="password" autocomplete="new-password">
-                    <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
-                  </div>
-                  <small>接收命中关键词、图片、链接或优惠码筛选的关注消息并附原消息。</small>
-                </label>
-                <label>接收通知的用户 ID
-                  <input name="TG_REPORT_NOTIFY_CHAT_ID" inputmode="numeric" required>
-                  <small>填写接收消息的数字用户 ID。</small>
-                </label>
-                <div class="form-actions">
-                  <button type="submit" class="btn-primary btn-sm">保存配置</button>
-                  <button type="button" id="report-notify-test" class="btn-secondary btn-sm">发送测试</button>
+          <!-- Sub-tab 2: Backups -->
+          <div data-settings-pane="backups" class="two-col" hidden>
+            <article class="card">
+              <div class="panel-head">
+                <div>
+                  <h2>自动备份计划</h2>
+                  <p class="muted">每日按运行设置时区自动备份，默认保留最近 7 天（最多 7 份）。</p>
                 </div>
-              </form>
-
-            </div>
-            <p class="hint">要复制来源群内的原消息（含图片/文件），请将自定义机器人拉入目标群组并赋予读取消息权限。旧版 <code>TG_BOT_TOKEN</code> 会自动作为两个角色的回退；媒体下载专属机器人请在左侧「媒体与 Emby」页配置。</p>
-          </article>
-
-          <article class="card backup-schedule">
-            <div class="panel-heading">
-              <div>
-                <h2>自动备份计划</h2>
-                <p class="muted">按运行设置中的时区每日备份到服务器，仅保留最近 7 天（最多 7 份），超期与空文件自动清理。</p>
               </div>
-            </div>
-            <form id="backup-schedule-form" class="form-stack">
-              <div class="form-grid">
+              <form id="backup-schedule-form" class="form-stack">
                 <label class="check">
                   <span>启用每日自动备份</span>
                   <input type="checkbox" name="enabled">
@@ -884,59 +815,107 @@
                 <label>每日备份时间
                   <input type="time" name="at" value="03:00" required>
                 </label>
+                <div class="form-actions">
+                  <button type="submit" class="btn-primary">保存备份计划</button>
+                </div>
+              </form>
+              <p id="backup-next" class="inline-note">读取备份计划中…</p>
+            </article>
+
+            <article class="card">
+              <div class="panel-head">
+                <div>
+                  <h2>备份导入与导出</h2>
+                  <p class="muted">服务器目录：<code>{{ backup_dir }}/</code></p>
+                </div>
+                <span id="backup-summary" class="cache-pill" hidden></span>
               </div>
               <div class="form-actions">
-                <button type="submit" class="btn-primary">保存备份计划</button>
+                <button type="button" id="backup-create" class="btn-primary">立即备份</button>
+                <button type="button" id="backup-download" class="btn-secondary">导出最新备份</button>
+                <label class="file-button" for="backup-file">导入备份</label>
+                <input id="backup-file" type="file" accept=".gz,.tgz,.tar.gz,application/gzip" hidden>
+                <button type="button" id="backup-prune" class="btn-ghost">清理过期</button>
               </div>
-            </form>
-            <p id="backup-next" class="hint">读取备份计划中…</p>
-          </article>
+              <p class="inline-note">导入支持 20 MB 以内 <code>.tar.gz</code> 备份，恢复前会自动创建保护备份并保留管理员设置。</p>
+            </article>
 
-          <article class="card settings-cache">
-            <div class="panel-heading">
-              <div>
-                <h2>查询与模型缓存</h2>
-                <p class="muted">Telegram 群组/成员/实体与 AI 模型列表在内存中按 TTL 缓存，命中时免停服秒级响应。</p>
+            <article class="card span-2">
+              <div class="panel-head">
+                <div>
+                  <h2>最近备份文件</h2>
+                  <p class="muted">点击文件名即可下载到本地。</p>
+                </div>
               </div>
-              <button type="button" id="cache-refresh-stats" class="btn-ghost btn-sm">刷新统计</button>
-            </div>
-            <div class="cache-stats-grid" id="cache-stats-grid">
-              <div class="cache-stat"><span class="muted">群组列表缓存</span><strong id="cache-stat-dialogs">0</strong></div>
-              <div class="cache-stat"><span class="muted">群成员缓存</span><strong id="cache-stat-members">0</strong></div>
-              <div class="cache-stat"><span class="muted">已解析实体</span><strong id="cache-stat-entities">0</strong></div>
-              <div class="cache-stat"><span class="muted">AI 模型缓存</span><strong id="cache-stat-ai">0</strong></div>
-            </div>
-            <div class="form-actions">
-              <button type="button" id="cache-clear-telegram" class="btn-secondary btn-sm">清空 Telegram 缓存</button>
-              <button type="button" id="cache-clear-all" class="btn-danger-soft btn-sm">清空全部缓存（含浏览器）</button>
-            </div>
-            <p class="hint">凭据更新、账号重新登录或导入备份时会自动清空相关缓存。静态资源已启用内容指纹强缓存，版本升级自动失效。</p>
-          </article>
+              <div id="backup-list" class="backup-list"></div>
+            </article>
+          </div>
 
-          <article class="card backup-operations span-2">
-            <div class="panel-heading">
-              <div>
-                <h2>备份与恢复</h2>
-                <p class="muted">导出或恢复配置、凭据、Telegram 登录会话与消息记录。服务器存储目录：<code>{{ backup_dir }}/</code></p>
+          <!-- Sub-tab 3: Admin & Cache -->
+          <div data-settings-pane="security" class="two-col" hidden>
+            <article class="card">
+              <div class="panel-head">
+                <div>
+                  <h2>管理员账户</h2>
+                  <p class="muted">与 {% if docker_mode %}Docker Compose{% else %}<code>bu</code>{% endif %} 共用单管理员，修改后所有会话将失效。</p>
+                </div>
               </div>
-              <span id="backup-summary" class="cache-pill" hidden></span>
-            </div>
-            <div class="form-actions">
-              <button type="button" id="backup-create" class="btn-primary">立即创建备份</button>
-              <button type="button" id="backup-download" class="btn-secondary">导出最新备份到本地</button>
-              <label class="file-button" for="backup-file">选择备份并导入</label>
-              <input id="backup-file" type="file" accept=".gz,.tgz,.tar.gz,application/gzip" hidden>
-              <button type="button" id="backup-prune" class="btn-ghost">清理过期备份</button>
-            </div>
-            <p class="hint">导出文件包含敏感凭据与账号会话，请妥善保管。服务器默认仅保留最近 7 天（最多 7 份）的备份以节省磁盘空间；导入支持 100 MB 以内的 <code>.tar.gz</code> 备份，导入前会自动备份当前数据并保留管理员账号与访问设置。</p>
-            <h3 class="sub-heading">最近备份</h3>
-            <div id="backup-list" class="backup-list"></div>
-          </article>
+              <form id="admin-form" class="form-stack">
+                <label>当前管理员密码
+                  <div class="password-field">
+                    <input name="current_password" type="password" autocomplete="current-password" required>
+                    <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
+                  </div>
+                </label>
+                <div class="form-grid">
+                  <label>新用户名
+                    <input name="username" autocomplete="username" minlength="3" maxlength="64" required>
+                  </label>
+                  <label>新密码（至少 12 位）
+                    <div class="password-field">
+                      <input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required>
+                      <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
+                    </div>
+                  </label>
+                  <label class="span-2">确认新密码
+                    <div class="password-field">
+                      <input name="confirm_password" type="password" autocomplete="new-password" minlength="12" required>
+                      <button type="button" class="icon-btn password-toggle" aria-label="显示密码" data-password-toggle></button>
+                    </div>
+                  </label>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn-primary">更新管理员并重新登录</button>
+                </div>
+              </form>
+            </article>
+
+            <article class="card">
+              <div class="panel-head">
+                <div>
+                  <h2>查询与模型缓存</h2>
+                  <p class="muted">群组、成员、实体与 AI 模型列表在服务端按 TTL 缓存，命中时免停服秒级返回。</p>
+                </div>
+                <button type="button" id="cache-refresh-stats" class="btn-ghost btn-sm">刷新</button>
+              </div>
+              <div class="cache-stats-grid" id="cache-stats-grid">
+                <div class="cache-stat"><span class="muted">群组列表</span><strong id="cache-stat-dialogs">0</strong></div>
+                <div class="cache-stat"><span class="muted">群成员</span><strong id="cache-stat-members">0</strong></div>
+                <div class="cache-stat"><span class="muted">已解析实体</span><strong id="cache-stat-entities">0</strong></div>
+                <div class="cache-stat"><span class="muted">AI 模型</span><strong id="cache-stat-ai">0</strong></div>
+              </div>
+              <div class="form-actions">
+                <button type="button" id="cache-clear-telegram" class="btn-secondary btn-sm">清空 Telegram 缓存</button>
+                <button type="button" id="cache-clear-all" class="btn-danger-soft btn-sm">清空全部缓存</button>
+              </div>
+              <p class="inline-note">静态资源已启用内容指纹强缓存，版本更新自动失效。</p>
+            </article>
+          </div>
         </section>
 
         <footer class="app-footer">
-          <span>TG-Butler · 私人 Telegram 工作台</span>
-          <span>所有凭据与会话均仅存于你的服务器</span>
+          <span>TG-Butler · Personal Telegram Console</span>
+          <span>数据与会话均本地存储于你的服务器</span>
         </footer>
       </div>
     </main>
@@ -949,14 +928,14 @@
       <span id="dirty-message">当前页面有未保存的更改</span>
       <div class="dirty-actions">
         <button type="button" id="dirty-discard" class="btn-ghost btn-sm">放弃更改</button>
-        <button type="button" id="dirty-save" class="btn-primary btn-sm">立即保存 (Ctrl+S)</button>
+        <button type="button" id="dirty-save" class="btn-primary btn-sm">保存更改 (Ctrl+S)</button>
       </div>
     </div>
   </div>
 
-  <!-- Global accessible modal -->
+  <!-- Global accessible modal (supports regular confirms & wide inline pickers) -->
   <div id="modal-backdrop" class="modal-backdrop" hidden>
-    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div id="modal-dialog" class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <div class="modal-header">
         <h3 id="modal-title">确认操作</h3>
         <button type="button" id="modal-close" class="icon-btn" aria-label="关闭弹窗">
@@ -967,9 +946,6 @@
       <div class="modal-footer" id="modal-footer"></div>
     </div>
   </div>
-
-  <!-- Datalist populated from cached dialogs -->
-  <datalist id="cached-dialogs-list"></datalist>
 
   <!-- Toast notifications -->
   <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="false"></div>
