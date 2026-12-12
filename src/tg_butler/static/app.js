@@ -318,7 +318,7 @@ function closeModal(value) {
   const backdrop = $("modal-backdrop");
   if (backdrop.hidden) return;
   backdrop.hidden = true;
-  $("modal-dialog").classList.remove("is-picker");
+  $("modal-dialog").classList.remove("is-picker", "is-wide");
   $("modal-body").replaceChildren();
   $("modal-footer").replaceChildren();
   const resolver = activeModalResolver;
@@ -342,12 +342,14 @@ function openModal({
   cancelText = "取消",
   danger = false,
   wide = false,
+  extraWide = false,
   hideFooter = false,
   onConfirm,
 }) {
   previousFocus = document.activeElement;
   $("modal-title").textContent = title;
   $("modal-dialog").classList.toggle("is-picker", Boolean(wide));
+  $("modal-dialog").classList.toggle("is-wide", Boolean(extraWide));
   const body = $("modal-body");
   body.replaceChildren(...bodyNodes);
   const footer = $("modal-footer");
@@ -661,19 +663,21 @@ function bindForm(id, handler) {
   });
 }
 
+async function withLoading(button, fn) {
+  button.disabled = true;
+  try {
+    return await fn();
+  } catch (error) {
+    toast(error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function bindButton(id, handler) {
   const button = $(id);
   if (!button) return;
-  button.addEventListener("click", async () => {
-    button.disabled = true;
-    try {
-      await handler(button);
-    } catch (error) {
-      toast(error.message, "error");
-    } finally {
-      button.disabled = false;
-    }
-  });
+  button.addEventListener("click", () => withLoading(button, () => handler(button)));
 }
 
 /* ---------- Navigation & Mobile Drawer ---------- */
@@ -763,6 +767,13 @@ function navigate(page, { pushHash = true } = {}) {
   }
   if (page === "lookup" && state) {
     restoreLookupForSelectedAccount();
+  }
+  if (page === "media" && state) {
+    loadDriveRules().catch(() => {});
+    loadMediaLogs().catch(() => {});
+  } else if (mediaLogsPollTimer) {
+    clearTimeout(mediaLogsPollTimer);
+    mediaLogsPollTimer = null;
   }
 }
 
@@ -3548,7 +3559,6 @@ async function load({ preserveDirty = false } = {}) {
   fill("media-notification-form", {
     TG_MEDIA_NOTIFY_CHAT_ID: state.credentials.TG_MEDIA_NOTIFY_CHAT_ID || "",
     TG_MEDIA_BOT_TOKEN: "",
-    clear_media: false,
   });
 
   for (const [formId, key] of [
@@ -3623,6 +3633,9 @@ async function load({ preserveDirty = false } = {}) {
 
   if (currentPage === "settings") {
     await Promise.all([loadBackups().catch(() => {}), loadCacheStats().catch(() => {})]);
+  }
+  if (currentPage === "media") {
+    await Promise.all([loadDriveRules().catch(() => {}), loadMediaLogs().catch(() => {})]);
   }
 }
 
@@ -3871,17 +3884,14 @@ for (const [id, section] of [
   ["ai-form", "ai"],
 ]) {
   bindForm(id, async (data, form) => {
-    if (section === "ai") data.clear_key = form.elements.clear_key.checked;
-    if (section === "media") data.clear_media = form.elements.clear_media.checked;
+    if (section === "ai") data.clear_key = Boolean(form.elements.clear_key?.checked);
+    if (section === "media") data.clear_media = false;
     const result = await api("credentials/" + section, data);
     form.querySelectorAll("input[type=password]").forEach((input) => (input.value = ""));
-    if (section === "ai") {
+    if (section === "ai" && form.elements.clear_key) {
       form.elements.clear_key.checked = false;
       syncStateToggle(form.elements.clear_key);
       aiModelsMem.clear();
-    } else if (section === "media") {
-      form.elements.clear_media.checked = false;
-      syncStateToggle(form.elements.clear_media);
     }
     await load({ preserveDirty: true });
     toast(result.message, "success");
@@ -4262,3 +4272,758 @@ for (const button of document.querySelectorAll("[data-service]")) {
     toast(error.message, "error");
   }
 })();
+
+/* ---------- Media & Emby Runtime Logs ---------- */
+let mediaLogsPayload = null;
+let currentMediaTab = "tg";
+let mediaLogsPollTimer = null;
+
+function formatMediaBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(2)} GB`;
+  if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${n} B`;
+}
+
+function formatMediaSpeed(bps) {
+  const n = Math.max(0, Number(bps || 0));
+  if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MB/s`;
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB/s`;
+  return `${Math.round(n)} B/s`;
+}
+
+function formatMediaEta(seconds) {
+  const sec = Math.max(0, Math.round(Number(seconds || 0)));
+  if (sec < 60) return `${sec}s`;
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return m >= 60 ? `${Math.floor(m / 60)}h${m % 60}m` : `${m}m${s}s`;
+}
+
+function makeHealthPill(label, text, tone) {
+  const pill = document.createElement("span");
+  pill.className = `readiness-pill tone-${tone}`;
+  pill.textContent = `${label}：${text}`;
+  return pill;
+}
+
+function zhServiceState(value) {
+  return (
+    {
+      active: "运行中",
+      inactive: "未运行",
+      failed: "启动失败",
+      activating: "启动中",
+      deactivating: "停止中",
+      running: "运行中",
+      exited: "已退出",
+      restarting: "重启中",
+      paused: "已暂停",
+      dead: "已停止",
+      healthy: "健康",
+      unhealthy: "异常",
+      starting: "启动检查中",
+      none: "无健康检查",
+      unknown: "未知",
+    }[value] ||
+    value ||
+    "未知"
+  );
+}
+
+function zhLogLevel(level) {
+  return { INFO: "信息", WARNING: "警告", ERROR: "错误" }[level] || level || "信息";
+}
+
+function renderMediaLogsView() {
+  const outputEl = $("media-log-output");
+  const titleEl = $("media-log-title");
+  if (!outputEl || !mediaLogsPayload) return;
+
+  const runtime = mediaLogsPayload.runtime || {};
+  const sys = mediaLogsPayload.system || {};
+  const logs = sys.logs || {};
+  const inbox = sys.inbox || {};
+
+  if (currentMediaTab === "tg") {
+    if (titleEl) titleEl.textContent = "TG-Butler 媒体下载与监听日志（最新在最上方）";
+    const lines = [];
+    if (runtime.started_at) {
+      lines.push(
+        `[运行摘要] 启动时间=${runtime.started_at} | 账号=${runtime.account_name || runtime.account_id || "-"} | 保存目录=${runtime.download_dir || "-"} | 并发=${runtime.max_concurrent || "-"}`
+      );
+      const c = runtime.counters || {};
+      lines.push(`[累计统计] 已下载=${c.downloaded || 0} | 跳过=${c.skipped || 0} | 失败=${c.error || 0}`);
+      if (runtime.last_event && runtime.last_event.message) {
+        lines.push(
+          `[最近事件] ${runtime.last_event.time} [${zhLogLevel(runtime.last_event.level)}] ${runtime.last_event.message}`
+        );
+      }
+      const activeList = Array.isArray(runtime.active_downloads) ? runtime.active_downloads : [];
+      if (activeList.length) {
+        for (const item of activeList) {
+          if (item.status === "queued") {
+            const sizeTxt = item.total_bytes > 0 ? ` (${formatMediaBytes(item.total_bytes)})` : "";
+            lines.push(`[排队等待] ${item.filename || "-"}${sizeTxt} | 来源=${item.trigger || "-"}`);
+          } else {
+            const done = Number(item.downloaded_bytes || 0);
+            const total = Number(item.total_bytes || 0);
+            const spd = Number(item.speed_bps || item.avg_speed_bps || 0);
+            const pct = total > 0 ? `${((done / total) * 100).toFixed(1)}%` : "计算中";
+            const sizePart =
+              total > 0 ? `${formatMediaBytes(done)} / ${formatMediaBytes(total)}` : formatMediaBytes(done);
+            const etaPart = total > done && spd > 1024 ? ` | 剩余≈${formatMediaEta((total - done) / spd)}` : "";
+            lines.push(
+              `[正在下载] ${item.filename || "-"} | 进度=${pct} (${sizePart}) | 当前速度=${formatMediaSpeed(spd)}${etaPart} | 来源=${item.trigger || "-"}`
+            );
+          }
+        }
+      } else {
+        lines.push("[当前下载] 空闲（当前无正在下载的视频）");
+      }
+      lines.push("");
+    }
+    if (mediaLogsPayload.media_log) {
+      lines.push("=== 媒体业务日志（最新在上方 · media.log） ===", mediaLogsPayload.media_log, "");
+    }
+    if (logs.tg_butler_journal) {
+      lines.push("=== 任务服务系统日志（最新在上方 · tg-butler.service） ===", logs.tg_butler_journal);
+    }
+    outputEl.textContent = lines.join("\n") || "暂无媒体运行日志。";
+  } else if (currentMediaTab === "emby") {
+    if (titleEl) titleEl.textContent = "Emby 容器、Google Drive 挂载与云盘同步状态（最新在最上方）";
+    const lines = [];
+    const mounts = Array.isArray(sys.drive_mounts) ? sys.drive_mounts : [];
+    if (mounts.length) {
+      for (const m of mounts) {
+        const libPart = m.library_name ? ` | 媒体库=${m.library_name}` : "";
+        lines.push(
+          `[Google Drive 挂载 · ${m.name}] 服务=${zhServiceState(m.service)} | ${m.mount_path}=${m.mounted ? "已挂载" : "未挂载"}${libPart}`
+        );
+      }
+    } else {
+      lines.push(
+        `[Google Drive 挂载] 服务状态=${zhServiceState(sys.emby_drive_service)} | 挂载点(/srv/emby-drive/TG-Emby)=${sys.emby_drive_mounted ? "已挂载" : "未挂载"}`
+      );
+    }
+    const embyC = sys.emby_container || {};
+    lines.push(
+      `[Emby 媒体容器] 运行状态=${zhServiceState(embyC.status)} | 健康状态=${zhServiceState(embyC.health)}`
+    );
+    const activeSyncs = Array.isArray(sys.drive_sync_active) ? sys.drive_sync_active : [];
+    if (activeSyncs.length) {
+      for (const s of activeSyncs) {
+        const sincePart = s.since ? `自 ${s.since} · ` : "";
+        lines.push(
+          `[云盘正在同步] ${s.name}：${s.src_dir} -> ${s.dest} (${sincePart}${s.progress || "后台上传中..."})`
+        );
+      }
+    } else {
+      lines.push("[云盘多目录同步] 当前空闲（按规则间隔自动巡检）");
+    }
+    lines.push("");
+    if (logs.archive_log) {
+      const recentSync = logs.archive_log.split("\n").slice(0, 12).join("\n");
+      lines.push("=== Google Drive 同步最近记录（最新在上方） ===", recentSync, "");
+    }
+    if (logs.emby_container_logs) {
+      lines.push("=== Emby 容器运行日志（最新在上方） ===", logs.emby_container_logs, "");
+    }
+    if (logs.emby_drive_journal) {
+      lines.push("=== Google Drive 挂载服务日志（最新在上方） ===", logs.emby_drive_journal);
+    }
+    outputEl.textContent = lines.join("\n") || "暂无 Emby 与挂载日志。";
+  } else {
+    if (titleEl) titleEl.textContent = "TG-Emby 文件与 Google Drive 归档日志（最新在最上方）";
+    const lines = [];
+    const activeSyncs = Array.isArray(sys.drive_sync_active) ? sys.drive_sync_active : [];
+    for (const s of activeSyncs) {
+      const sincePart = s.since ? `自 ${s.since} · ` : "";
+      lines.push(
+        `[正在上传] ${s.name}：${s.src_dir} -> ${s.dest} (${sincePart}${s.progress || "后台上传中..."})`
+      );
+    }
+    lines.push(
+      `[本地与云盘] ${inbox.dir || "/Aurora/TG-Emby"} | 本地文件=${inbox.file_count ?? 0} 个 (${formatMediaBytes(inbox.total_bytes)}) | 云盘已备份=${inbox.archived_count ?? 0} 个 (${formatMediaBytes(inbox.archived_bytes)})`
+    );
+    lines.push("");
+    const files = inbox.files || [];
+    if (files.length) {
+      lines.push("=== 本地 TG-Emby 文件列表（最新修改在上方） ===");
+      for (const f of files) {
+        lines.push(`${f.mtime}  ${formatMediaBytes(f.size).padStart(9)}  ${f.name}`);
+      }
+    } else {
+      lines.push("（当前 /Aurora/TG-Emby 为空）");
+    }
+    lines.push("");
+    lines.push("=== Google Drive 多目录同步日志（最新在上方 · /var/log/drive-sync.log） ===");
+    lines.push(logs.archive_log || "（暂无同步日志记录）");
+    outputEl.textContent = lines.join("\n");
+  }
+}
+
+async function loadMediaLogs() {
+  const strip = $("media-health-strip");
+  const warnBox = $("media-watch-warning");
+  const outputEl = $("media-log-output");
+  if (!strip || !outputEl) return;
+
+  const data = await api("media/logs");
+  mediaLogsPayload = data;
+  const runtime = data.runtime || {};
+  const sys = data.system || {};
+
+  const pills = [document.createElement("span")];
+  pills[0].className = "readiness-label";
+  pills[0].textContent = "运行体检";
+
+  const tgbSvc = sys.tg_butler_service || state?.service || "unknown";
+  pills.push(
+    makeHealthPill(
+      "TG-Butler 服务",
+      tgbSvc === "active" ? "运行中" : tgbSvc,
+      tgbSvc === "active" ? "ok" : "err"
+    )
+  );
+
+  const watchIds = runtime.watch_chat_ids || state?.config?.media_download?.watch_chat_ids || [];
+  const matched = runtime.watch_matched || [];
+  const missing = runtime.watch_missing || [];
+  if (!runtime.enabled) {
+    pills.push(makeHealthPill("频道转发监听", "自动下载未开启", "warn"));
+  } else if (!watchIds.length) {
+    pills.push(makeHealthPill("频道转发监听", "未配置频道（仅用机器人）", "ok"));
+  } else if (missing.length) {
+    pills.push(
+      makeHealthPill("频道转发监听", `异常 (${matched.length}/${watchIds.length} 命中)`, "err")
+    );
+  } else {
+    pills.push(makeHealthPill("频道转发监听", `正常 (${matched.length}/${watchIds.length})`, "ok"));
+  }
+
+  const mounts = Array.isArray(sys.drive_mounts) ? sys.drive_mounts : [];
+  if (mounts.length) {
+    const okCount = mounts.filter((m) => m.service === "active" && m.mounted).length;
+    pills.push(
+      makeHealthPill(
+        "Google Drive 挂载",
+        okCount === mounts.length ? `已挂载 (${okCount}/${mounts.length})` : `部分异常 (${okCount}/${mounts.length})`,
+        okCount === mounts.length ? "ok" : "warn"
+      )
+    );
+  } else {
+    const edSvc = sys.emby_drive_service || "unknown";
+    const edMounted = Boolean(sys.emby_drive_mounted);
+    pills.push(
+      makeHealthPill(
+        "Google Drive 挂载",
+        edSvc === "active" && edMounted ? "已挂载" : `${zhServiceState(edSvc)}${edMounted ? "" : " / 未挂载"}`,
+        edSvc === "active" && edMounted ? "ok" : "warn"
+      )
+    );
+  }
+
+  const activeSyncs = Array.isArray(sys.drive_sync_active) ? sys.drive_sync_active : [];
+  if (activeSyncs.length) {
+    pills.push(makeHealthPill("云盘同步", `上传中 (${activeSyncs.map((s) => s.name).join("、")})`, "warn"));
+  }
+
+  const embyC = sys.emby_container || {};
+  const embyOk = embyC.status === "running" && (embyC.health === "healthy" || embyC.health === "none");
+  pills.push(
+    makeHealthPill(
+      "Emby 容器",
+      embyC.status
+        ? `${zhServiceState(embyC.status)}${embyC.health && embyC.health !== "none" ? " · " + zhServiceState(embyC.health) : ""}`
+        : "未知",
+      embyOk ? "ok" : "warn"
+    )
+  );
+
+  const inbox = sys.inbox || {};
+  pills.push(
+    makeHealthPill("TG-Emby", `本地 ${inbox.file_count ?? 0} / 云盘 ${inbox.archived_count ?? 0}`, "ok")
+  );
+
+  const activeList = Array.isArray(runtime.active_downloads) ? runtime.active_downloads : [];
+  if (activeList.length) {
+    const first = activeList[0];
+    const spd = Number(first.speed_bps || first.avg_speed_bps || 0);
+    const total = Number(first.total_bytes || 0);
+    const done = Number(first.downloaded_bytes || 0);
+    const pct = total > 0 ? ` ${((done / total) * 100).toFixed(0)}%` : "";
+    pills.push(
+      makeHealthPill("下载任务", `${activeList.length} 个进行中${pct} · ${formatMediaSpeed(spd)}`, "ok")
+    );
+  }
+
+  strip.replaceChildren(...pills);
+
+  if (warnBox) {
+    if (missing.length) {
+      const details = missing
+        .map((item) => {
+          if (item.found_in && item.found_in.length) {
+            const where = item.found_in
+              .map((f) => `${f.account_name} (${f.account_id}) 下的「${f.title}」`)
+              .join("、");
+            return `${item.id} 不在当前下载账号会话中，但在 ${where} 找到`;
+          }
+          return `${item.id} 不在任何已连接账号的会话列表中（请确认账号已加入该频道并刷新群组列表）`;
+        })
+        .join("；");
+      warnBox.textContent = `⚠️ 转发监听频道未生效：${details}`;
+      warnBox.hidden = false;
+    } else if (data.system_error) {
+      warnBox.textContent = `⚠️ 宿主机状态检测异常：${data.system_error}`;
+      warnBox.hidden = false;
+    } else {
+      warnBox.hidden = true;
+    }
+  }
+
+  renderMediaLogsView();
+
+  if (mediaLogsPollTimer) {
+    clearTimeout(mediaLogsPollTimer);
+    mediaLogsPollTimer = null;
+  }
+  if (currentPage === "media" && Array.isArray(runtime.active_downloads) && runtime.active_downloads.length > 0) {
+    mediaLogsPollTimer = setTimeout(() => {
+      loadMediaLogs().catch(() => {});
+    }, 2500);
+  }
+}
+
+for (const tabBtn of document.querySelectorAll("[data-media-tab]")) {
+  tabBtn.addEventListener("click", () => {
+    currentMediaTab = tabBtn.dataset.mediaTab;
+    document.querySelectorAll("[data-media-tab]").forEach((btn) => {
+      btn.classList.toggle("is-active", btn === tabBtn);
+    });
+    renderMediaLogsView();
+  });
+}
+
+if ($("refresh-media-logs")) {
+  bindButton("refresh-media-logs", async () => {
+    await loadMediaLogs();
+    toast("媒体与 Emby 运行日志已刷新", "success");
+  });
+}
+
+if ($("copy-media-logs")) {
+  $("copy-media-logs").addEventListener("click", () =>
+    copyText($("media-log-output")?.textContent || "", "媒体运行日志")
+  );
+}
+
+if ($("clear-media-bot")) {
+  bindButton("clear-media-bot", async () => {
+    const ok = await modalConfirm(
+      "清空专属媒体机器人",
+      "确定要清除已保存的专属媒体机器人 Token 与管理员用户 ID 吗？清除后将自动回退使用默认机器人。",
+      { confirmText: "确认清空", danger: true }
+    );
+    if (!ok) return;
+    const result = await api("credentials/media", {
+      TG_MEDIA_BOT_TOKEN: "",
+      TG_MEDIA_NOTIFY_CHAT_ID: "",
+      clear_media: true,
+    });
+    const form = $("media-notification-form");
+    if (form) form.reset();
+    await load({ preserveDirty: true });
+    toast(result.message, "success");
+  });
+}
+
+/* ---------- Google Drive Multi-Folder Sync Rules ---------- */
+let driveRulesCache = [];
+
+function createRuleBadge(text, tone) {
+  const el = document.createElement("span");
+  el.className = `readiness-pill${tone ? " tone-" + tone : ""}`;
+  el.textContent = text;
+  return el;
+}
+
+function renderDriveRules() {
+  const container = $("drive-rules-list");
+  if (!container) return;
+  if (!driveRulesCache.length) {
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.textContent = "暂无云盘同步规则，点击右上角「＋ 新增同步规则」添加。";
+    container.replaceChildren(p);
+    return;
+  }
+
+  const cards = driveRulesCache.map((rule) => {
+    const item = document.createElement("div");
+    item.className = "drive-rule-item";
+
+    const head = document.createElement("div");
+    head.className = "drive-rule-head";
+
+    const titleGroup = document.createElement("div");
+    titleGroup.className = "drive-rule-title-group";
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "drive-rule-name";
+    nameEl.textContent = rule.name || rule.id;
+    titleGroup.append(nameEl);
+
+    titleGroup.append(createRuleBadge(rule.enabled ? "已启用" : "已停用", rule.enabled ? "ok" : "warn"));
+    titleGroup.append(
+      createRuleBadge(
+        rule.mode === "move" ? "搬运删本地 (move)" : "保留本地 (copy)",
+        rule.mode === "move" ? "warn" : "ok"
+      )
+    );
+    if (rule.mount_enabled) {
+      titleGroup.append(
+        createRuleBadge(
+          rule.mounted ? "Emby 云盘已挂载" : "Emby 云盘未挂载",
+          rule.mounted ? "ok" : "err"
+        )
+      );
+    }
+    if (rule.running) {
+      titleGroup.append(createRuleBadge("上传同步中", "warn"));
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "drive-rule-actions";
+
+    const runBtn = document.createElement("button");
+    runBtn.type = "button";
+    runBtn.className = "btn-secondary btn-sm";
+    runBtn.textContent = "立即同步";
+    runBtn.addEventListener("click", () =>
+      withLoading(runBtn, async () => {
+        const res = await api("media/drive-rules/run", { rule_id: rule.id });
+        toast(res.message || "已触发同步", "success");
+        setTimeout(() => {
+          loadDriveRules().catch(() => {});
+          loadMediaLogs().catch(() => {});
+        }, 1600);
+      })
+    );
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "btn-secondary btn-sm";
+    editBtn.textContent = "编辑参数";
+    editBtn.addEventListener("click", () => openDriveRuleModal(rule));
+
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "btn-secondary btn-sm";
+    toggleBtn.textContent = rule.enabled ? "停用" : "启用";
+    toggleBtn.addEventListener("click", () =>
+      withLoading(toggleBtn, async () => {
+        const nextRules = driveRulesCache.map((r) =>
+          r.id === rule.id ? { ...r, enabled: !r.enabled } : r
+        );
+        const res = await api("media/drive-rules", { rules: nextRules });
+        driveRulesCache = res.rules || [];
+        renderDriveRules();
+        toast(res.message || "规则状态已更新", "success");
+      })
+    );
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn-danger-soft btn-sm";
+    delBtn.textContent = "删除";
+    delBtn.addEventListener("click", async () => {
+      if (driveRulesCache.length <= 1) {
+        toast("至少需保留一条同步规则", "error");
+        return;
+      }
+      const ok = await modalConfirm(
+        "删除同步规则",
+        `确定删除同步规则「${rule.name}」吗？仅删除自动同步配置，不会删除本地目录或 Google Drive 中已有的文件。`,
+        { confirmText: "确认删除", danger: true }
+      );
+      if (!ok) return;
+      const nextRules = driveRulesCache.filter((r) => r.id !== rule.id);
+      const res = await api("media/drive-rules", { rules: nextRules });
+      driveRulesCache = res.rules || [];
+      renderDriveRules();
+      toast(res.message || "规则已删除", "success");
+    });
+
+    actions.append(runBtn, editBtn, toggleBtn, delBtn);
+    head.append(titleGroup, actions);
+
+    const meta = document.createElement("div");
+    meta.className = "drive-rule-meta";
+
+    const destPath = rule.drive_subdir ? `${rule.drive_folder_name}/${rule.drive_subdir}` : rule.drive_folder_name;
+    const line1 = document.createElement("div");
+    line1.textContent = `路径映射：${rule.src_dir}  →  Google Drive: ${destPath}`;
+
+    const bwText = rule.bwlimit === "0" ? "不限速" : rule.bwlimit;
+    const line2 = document.createElement("div");
+    line2.textContent = `同步参数：限速=${bwText} | 静默保护=${rule.min_age} | 并发=${rule.transfers} | 校验=${rule.checkers} | 间隔=${rule.interval_minutes} 分钟 | 忽略隐藏文件=${rule.exclude_hidden ? "是" : "否"}`;
+
+    const line3 = document.createElement("div");
+    const lastText = rule.running
+      ? `状态=正在上传中${rule.running_since ? "（自 " + rule.running_since + "）" : ""}${rule.running_progress ? "：" + rule.running_progress : ""}`
+      : rule.last_run_at
+        ? `上次执行=${rule.last_run_at} (${rule.last_summary || rule.last_status || "完成"})`
+        : "上次执行=尚未记录";
+    const mountText = rule.mount_enabled
+      ? ` | Emby 挂载=${rule.mount_path || "-"}${rule.emby_library_name ? " (" + rule.emby_library_name + ")" : ""}`
+      : "";
+    line3.textContent = `本地现存=${rule.local_count ?? 0} 个 (${formatMediaBytes(rule.local_bytes)}) | ${lastText}${mountText}`;
+
+    meta.append(line1, line2, line3);
+    item.append(head, meta);
+    return item;
+  });
+
+  container.replaceChildren(...cards);
+}
+
+async function loadDriveRules() {
+  const container = $("drive-rules-list");
+  if (!container) return;
+  const data = await api("media/drive-rules");
+  driveRulesCache = data.rules || [];
+  renderDriveRules();
+}
+
+function openDriveRuleModal(existingRule) {
+  const isNew = !existingRule;
+  const rule = existingRule
+    ? { ...existingRule }
+    : {
+        id: "",
+        name: "",
+        enabled: true,
+        src_dir: "/Aurora/",
+        drive_folder_name: "",
+        drive_subdir: "",
+        mode: "move",
+        bwlimit: "100M",
+        min_age: "1m",
+        transfers: 2,
+        checkers: 4,
+        interval_minutes: 1,
+        exclude_hidden: true,
+        delete_empty_src_dirs: true,
+        mount_enabled: true,
+        emby_library_name: "",
+      };
+
+  const form = document.createElement("form");
+  form.className = "form-stack";
+
+  const grid = document.createElement("div");
+  grid.className = "drive-modal-grid";
+
+  const makeField = (labelText, inputEl, { span2 = false, help = "" } = {}) => {
+    const lbl = document.createElement("label");
+    if (span2) lbl.className = "span-2";
+    lbl.append(document.createTextNode(labelText), inputEl);
+    if (help) {
+      const sm = document.createElement("small");
+      sm.textContent = help;
+      lbl.append(sm);
+    }
+    grid.append(lbl);
+    return inputEl;
+  };
+
+  const nameInput = document.createElement("input");
+  nameInput.value = rule.name;
+  nameInput.placeholder = "例如 Movies";
+  nameInput.required = true;
+  makeField("规则名称", nameInput);
+
+  const srcInput = document.createElement("input");
+  srcInput.value = rule.src_dir;
+  srcInput.placeholder = "/Aurora/Movies（不存在将自动创建）";
+  srcInput.required = true;
+  makeField("本地源目录（/Aurora/ 下）", srcInput);
+
+  const modeSelect = document.createElement("select");
+  for (const [val, txt] of [
+    ["copy", "保留本地（copy：复制上云）"],
+    ["move", "搬运删本地（move：搬走省硬盘）"],
+  ]) {
+    const opt = document.createElement("option");
+    opt.value = val;
+    opt.textContent = txt;
+    modeSelect.append(opt);
+  }
+  modeSelect.value = rule.mode || "copy";
+  makeField("本地文件处理方式", modeSelect);
+
+  const driveFolderInput = document.createElement("input");
+  driveFolderInput.value = rule.drive_folder_name;
+  driveFolderInput.placeholder = "Google Drive 根目录文件夹";
+  driveFolderInput.required = true;
+  makeField("云盘顶层目录名", driveFolderInput);
+
+  const driveSubdirInput = document.createElement("input");
+  driveSubdirInput.value = rule.drive_subdir || "";
+  driveSubdirInput.placeholder = "留空则直接放顶层根目录";
+  makeField("云盘子目录（可选）", driveSubdirInput);
+
+  const embyLibInput = document.createElement("input");
+  embyLibInput.value = rule.emby_library_name || "";
+  embyLibInput.placeholder = "留空或填新媒体库名称";
+  embyLibInput.addEventListener("input", () => {
+    embyLibInput.dataset.touched = "1";
+  });
+  makeField("Emby 媒体库（可选）", embyLibInput);
+
+  const bwInput = document.createElement("input");
+  bwInput.value = rule.bwlimit || "100M";
+  bwInput.placeholder = "100M（0=不限速）";
+  makeField("上传限速", bwInput);
+
+  const minAgeInput = document.createElement("input");
+  minAgeInput.value = rule.min_age || "1m";
+  minAgeInput.placeholder = "1m / 30s / 0s";
+  makeField("写入静默保护", minAgeInput);
+
+  const intervalInput = document.createElement("input");
+  intervalInput.type = "number";
+  intervalInput.min = "1";
+  intervalInput.max = "1440";
+  intervalInput.value = String(rule.interval_minutes ?? 1);
+  makeField("巡检间隔（分钟）", intervalInput);
+
+  const transfersInput = document.createElement("input");
+  transfersInput.type = "number";
+  transfersInput.min = "1";
+  transfersInput.max = "8";
+  transfersInput.value = String(rule.transfers ?? 2);
+  makeField("并发上传数（1-8）", transfersInput);
+
+  const checkersInput = document.createElement("input");
+  checkersInput.type = "number";
+  checkersInput.min = "1";
+  checkersInput.max = "16";
+  checkersInput.value = String(rule.checkers ?? 4);
+  makeField("校验线程数（1-16）", checkersInput);
+
+  const checksWrap = document.createElement("div");
+  checksWrap.className = "drive-modal-checks";
+  grid.append(checksWrap);
+
+  const makeCheck = (text, checked, key) => {
+    const { label, input } = makeSwitchLabel(text, checked, key);
+    checksWrap.append(label);
+    return input;
+  };
+
+  const enabledCheck = makeCheck("启用此同步规则", rule.enabled !== false, "drive_enabled");
+  const excludeHiddenCheck = makeCheck("忽略 .* 隐藏/临时文件", rule.exclude_hidden !== false, "drive_excl");
+  const delEmptyCheck = makeCheck("move 模式清理空子目录", rule.delete_empty_src_dirs !== false, "drive_delempty");
+  const mountCheck = makeCheck("在服务器只读挂载该云盘目录", Boolean(rule.mount_enabled), "drive_mount");
+
+  if (isNew) {
+    nameInput.addEventListener("input", () => {
+      const val = nameInput.value.trim();
+      if (!srcInput.dataset.touched) {
+        srcInput.value = val ? `/Aurora/${val}` : "/Aurora/";
+      }
+      if (!driveFolderInput.dataset.touched) {
+        driveFolderInput.value = val;
+      }
+      if (!embyLibInput.dataset.touched && mountCheck.checked) {
+        embyLibInput.value = val;
+      }
+    });
+    srcInput.addEventListener("input", () => {
+      srcInput.dataset.touched = "1";
+    });
+    driveFolderInput.addEventListener("input", () => {
+      driveFolderInput.dataset.touched = "1";
+    });
+  }
+
+  const modeHint = document.createElement("div");
+  modeHint.className = "drive-mode-hint";
+  const syncModeHint = () => {
+    if (modeSelect.value === "move") {
+      modeHint.textContent =
+        "注意：选择「搬运删本地 (move)」后，文件上传完会清理服务器本地目录。如需要在 Emby 观看，请确认已开启云盘挂载并在 Emby 添加对应云盘库路径。";
+    } else {
+      modeHint.textContent =
+        "说明：选择「保留本地 (copy)」会在上传后保留服务器本地文件供 Emby 直读，云盘保留备份副本；本地删旧文件时不会删除云盘副本。";
+    }
+  };
+  modeSelect.addEventListener("change", syncModeHint);
+  syncModeHint();
+
+  form.append(grid, modeHint);
+
+  let saving = false;
+  openModal({
+    title: isNew ? "新增 Google Drive 同步规则" : `编辑同步规则：${rule.name}`,
+    bodyNodes: [form],
+    confirmText: "保存并生效",
+    extraWide: true,
+    onConfirm: () => {
+      if (saving) return undefined;
+      const payloadRule = {
+        ...rule,
+        name: nameInput.value.trim(),
+        enabled: enabledCheck.checked,
+        src_dir: srcInput.value.trim(),
+        drive_folder_name: driveFolderInput.value.trim(),
+        drive_subdir: driveSubdirInput.value.trim(),
+        mode: modeSelect.value,
+        bwlimit: bwInput.value.trim() || "0",
+        min_age: minAgeInput.value.trim() || "0s",
+        transfers: Number(transfersInput.value || 2),
+        checkers: Number(checkersInput.value || 4),
+        interval_minutes: Number(intervalInput.value || 1),
+        exclude_hidden: excludeHiddenCheck.checked,
+        delete_empty_src_dirs: delEmptyCheck.checked,
+        mount_enabled: mountCheck.checked,
+        emby_library_name: embyLibInput.value.trim(),
+      };
+      if (!payloadRule.name || !payloadRule.src_dir || !payloadRule.drive_folder_name) {
+        toast("请完整填写规则名称、本地源目录和云盘顶层目录名", "error");
+        return undefined;
+      }
+      const nextRules = isNew
+        ? [...driveRulesCache, payloadRule]
+        : driveRulesCache.map((r) => (r.id === rule.id ? payloadRule : r));
+      saving = true;
+      api("media/drive-rules", { rules: nextRules })
+        .then((res) => {
+          driveRulesCache = res.rules || [];
+          renderDriveRules();
+          closeModal(true);
+          toast(res.message || "规则已保存", "success");
+        })
+        .catch((err) => {
+          saving = false;
+          toast(err.message || "保存失败", "error");
+        });
+      return undefined;
+    },
+  });
+}
+
+if ($("add-drive-rule")) {
+  $("add-drive-rule").addEventListener("click", () => openDriveRuleModal(null));
+}
+
+if ($("refresh-drive-rules")) {
+  bindButton("refresh-drive-rules", async () => {
+    await loadDriveRules();
+    toast("云盘同步规则已刷新", "success");
+  });
+}

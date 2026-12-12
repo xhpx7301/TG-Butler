@@ -27,6 +27,7 @@ from tg_butler.config import (
 )
 from tg_butler.media_bot import MediaBot
 from tg_butler.media_download import MediaDownloader
+from tg_butler.media_log import append_media_log, write_media_runtime
 from tg_butler.notify import Notifier
 from tg_butler.store import Store
 from tg_butler.summary import message_link, send_daily
@@ -169,6 +170,8 @@ async def run(
             settings.media_download.download_dir,
             media_notifier or monitor_notifier,
             max_concurrent=settings.media_download.max_concurrent,
+            data_dir=settings.data_dir,
+            timezone_name=settings.timezone,
         )
         if settings.media_download.enabled
         else None
@@ -318,6 +321,87 @@ async def run(
                     client.add_event_handler(
                         downloader.handle_watch_message, events.NewMessage(chats=watch_ids)
                     )
+        media_cfg = settings.media_download
+        media_acc_name = next(
+            (a.name for a in settings.accounts if a.id == media_cfg.account_id),
+            media_cfg.account_id,
+        )
+        media_available = dialog_names.get(media_cfg.account_id, {})
+        watch_matched = [
+            {"id": cid, "name": media_available[cid]}
+            for cid in media_cfg.watch_chat_ids
+            if cid in media_available
+        ]
+        watch_missing = []
+        for cid in media_cfg.watch_chat_ids:
+            if cid not in media_available:
+                found_in = [
+                    {
+                        "account_id": aid,
+                        "account_name": next(
+                            (a.name for a in settings.accounts if a.id == aid), aid
+                        ),
+                        "title": dmap[cid],
+                    }
+                    for aid, dmap in dialog_names.items()
+                    if cid in dmap
+                ]
+                watch_missing.append({"id": cid, "found_in": found_in})
+        write_media_runtime(
+            settings.data_dir,
+            {
+                "started_at": datetime.now(zone).strftime("%Y-%m-%d %H:%M:%S"),
+                "timezone": settings.timezone,
+                "enabled": media_cfg.enabled,
+                "bot_link_enabled": media_cfg.bot_link_enabled,
+                "media_bot_enabled": media_credentials is not None,
+                "account_id": media_cfg.account_id,
+                "account_name": media_acc_name,
+                "download_dir": str(media_cfg.download_dir),
+                "max_concurrent": media_cfg.max_concurrent,
+                "watch_chat_ids": list(media_cfg.watch_chat_ids),
+                "watch_matched": watch_matched,
+                "watch_missing": watch_missing,
+            },
+        )
+        if media_cfg.enabled:
+            append_media_log(
+                settings.data_dir,
+                "INFO",
+                f"媒体下载服务已启动：账号={media_acc_name}({media_cfg.account_id})，目录={media_cfg.download_dir}，并发={media_cfg.max_concurrent}，命中监听频道={len(watch_matched)}/{len(media_cfg.watch_chat_ids)}",
+                timezone_name=settings.timezone,
+            )
+            if watch_missing:
+                parts = []
+                for item in watch_missing:
+                    if item["found_in"]:
+                        where = "、".join(
+                            f"{x['account_name']}({x['account_id']}) 下的「{x['title']}」"
+                            for x in item["found_in"]
+                        )
+                        parts.append(
+                            f"{item['id']}（未在 {media_acc_name} 会话中，但在 {where} 找到）"
+                        )
+                    else:
+                        parts.append(f"{item['id']}（未在任何已连接账号会话中找到）")
+                msg_warn = "监听频道未生效：" + "；".join(parts)
+                append_media_log(
+                    settings.data_dir, "WARNING", msg_warn, timezone_name=settings.timezone
+                )
+                (media_notifier or monitor_notifier).enqueue(
+                    "⚠️ <b>媒体转发监听未生效</b>\n"
+                    f"下载账号 <code>{escape(media_acc_name)}</code> 的会话列表中未找到监听频道：\n"
+                    + "\n".join(f"• <code>{escape(p)}</code>" for p in parts)
+                    + "\n请检查账号是否已加入该频道，或在网页「媒体与 Emby」中切换下载账号。",
+                    parse_mode="HTML",
+                )
+        else:
+            append_media_log(
+                settings.data_dir,
+                "INFO",
+                "媒体自动下载当前处于关闭状态",
+                timezone_name=settings.timezone,
+            )
         workers = [asyncio.create_task(item.worker()) for item in notifiers]
         resolved_config = config_path or settings.data_dir.parent / "config.yaml"
         menu = TelegramMenu(
@@ -336,6 +420,11 @@ async def run(
                 and settings.media_download.bot_link_enabled
                 else None
             ),
+            on_media_confirm=(
+                (lambda tok, proceed: downloader.handle_confirmation(tok, proceed=proceed))
+                if downloader is not None
+                else None
+            ),
         )
         menu_task = asyncio.create_task(menu.run())
         if media_credentials is not None:
@@ -345,6 +434,8 @@ async def run(
                 resolved_config,
                 downloader,
                 on_changed=restart_after_menu_change,
+                data_dir=settings.data_dir,
+                timezone_name=settings.timezone,
             )
             media_bot_task = asyncio.create_task(media_bot.run())
         if settings.summary.enabled:

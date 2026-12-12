@@ -83,11 +83,10 @@ def test_is_video_message_and_filename():
 
     msg = _video_msg(
         msg_id=88,
-        filename="video.mp4",
+        filename="昔涟 2.mp4",
         raw_text="东京Vlog: 夜晚街头/测试?\n第二行忽略",
     )
-    name = build_video_filename(msg, "私人收藏:测试")
-    assert name == "20261204_私人收藏_测试_88_东京Vlog_ 夜晚街头_测试.mp4"
+    assert build_video_filename(msg, "TYO-Emby-Drive") == "昔涟 2.mp4"
 
     mkv_msg = _video_msg(
         msg_id=90,
@@ -95,7 +94,10 @@ def test_is_video_message_and_filename():
         mime_type="video/x-matroska",
         filename="Movie.2026.mkv",
     )
-    assert build_video_filename(mkv_msg, "mychan") == "20261204_mychan_90_Movie.2026.mkv"
+    assert build_video_filename(mkv_msg, "mychan") == "Movie.2026.mkv"
+
+    untitled_msg = _video_msg(msg_id=91, filename=None)
+    assert build_video_filename(untitled_msg, "TYO-Emby-Drive") == "video_91.mp4"
 
 
 def test_media_download_config_validation_and_paths(tmp_path: Path):
@@ -133,7 +135,7 @@ async def test_downloader_writes_atomically_and_resolves_album_and_fallback(tmp_
     enqueued: list[str] = []
     notifier.enqueue = lambda text, **kwargs: enqueued.append(text)
 
-    async def fake_download(message, file=None):
+    async def fake_download(message, file=None, **_kwargs):
         with open(file, "wb") as handle:  # noqa: ASYNC230
             handle.write(f"video-{message.id}".encode())
         return file
@@ -161,16 +163,15 @@ async def test_downloader_writes_atomically_and_resolves_album_and_fallback(tmp_
     await downloader.handle_links(["https://t.me/c/999/50"])
 
     files = sorted(p.name for p in target_dir.iterdir())
-    assert len(files) == 2
-    assert any("_50_Part 1.mp4" in f for f in files)
-    assert any("_51_Part 2.mp4" in f for f in files)
+    assert files == ["video_50.mp4", "video_51.mp4"]
     assert len(enqueued) == 2
 
-    # Second run skips already-downloaded files
+    # Second run detects duplicates and prompts user for confirmation
     enqueued.clear()
     secondary.get_messages = AsyncMock(side_effect=[album_msg1, [album_msg1, album_msg2]])
     await downloader.handle_links(["https://t.me/c/999/50"])
-    assert all("已跳过" in text for text in enqueued)
+    assert len(enqueued) == 2
+    assert all("检测到同名文件已存在" in text for text in enqueued)
 
 
 @pytest.mark.asyncio

@@ -13,6 +13,7 @@ import yaml
 
 from tg_butler.config import Settings, load_settings
 from tg_butler.media_download import MediaDownloader, extract_telegram_links
+from tg_butler.media_log import append_media_log
 from tg_butler.media_retry import STOP_PREFIX, handle_stop_callback
 from tg_butler.menu import save_settings
 
@@ -76,12 +77,16 @@ class MediaBot:
         downloader: MediaDownloader | None,
         *,
         on_changed: Callable[[], Awaitable[None]] | None = None,
+        data_dir: Path | None = None,
+        timezone_name: str = "Asia/Shanghai",
     ) -> None:
         self.base_url = f"https://api.telegram.org/bot{token}"
         self.admin_chat_id = int(admin_chat_id)
         self.config = config.resolve()
         self.downloader = downloader
         self.on_changed = on_changed
+        self.data_dir = Path(data_dir) if data_dir is not None else None
+        self.timezone_name = timezone_name
         self.http = httpx.AsyncClient(timeout=35)
         self.offset = 0
         self._bg_tasks: set[asyncio.Task] = set()
@@ -287,6 +292,53 @@ class MediaBot:
                 stop = self.downloader.stop_download if self.downloader is not None else None
                 await handle_stop_callback(self._call, callback, stop)
             return
+        if data.startswith("media_dup:"):
+            parts = data.split(":", 2)
+            if len(parts) != 3 or parts[1] not in {"go", "cancel"}:
+                if callback_id:
+                    await self._call("answerCallbackQuery", {"callback_query_id": callback_id})
+                raise ValueError("按钮参数无效")
+            _, action, token = parts
+            if self.downloader is None:
+                if callback_id:
+                    await self._call(
+                        "answerCallbackQuery",
+                        {"callback_query_id": callback_id, "text": "下载器未就绪"},
+                    )
+                return
+            _ok, html_msg, toast_msg = await self.downloader.handle_confirmation(
+                token, proceed=(action == "go")
+            )
+            if callback_id:
+                await self._call(
+                    "answerCallbackQuery",
+                    {"callback_query_id": callback_id, "text": toast_msg[:180]},
+                )
+            msg = callback.get("message") or {}
+            chat_id = (msg.get("chat") or {}).get("id")
+            msg_id = msg.get("message_id")
+            if chat_id is not None and msg_id is not None:
+                try:
+                    await self._call(
+                        "editMessageText",
+                        {
+                            "chat_id": int(chat_id),
+                            "message_id": int(msg_id),
+                            "text": html_msg,
+                            "parse_mode": "HTML",
+                            "reply_markup": {"inline_keyboard": []},
+                        },
+                    )
+                except RuntimeError:
+                    await self._call(
+                        "sendMessage",
+                        {
+                            "chat_id": self.admin_chat_id,
+                            "text": html_msg,
+                            "parse_mode": "HTML",
+                        },
+                    )
+            return
         if callback_id:
             await self._call("answerCallbackQuery", {"callback_query_id": callback_id})
         if data == "media:main":
@@ -318,6 +370,14 @@ class MediaBot:
                     ]
                 },
             )
+            if self.data_dir is not None:
+                with suppress(Exception):
+                    append_media_log(
+                        self.data_dir,
+                        "INFO",
+                        "专属媒体机器人已上线，开始监听链接与转发",
+                        timezone_name=self.timezone_name,
+                    )
             while not self._stopped:
                 updates = await self._call(
                     "getUpdates",
@@ -347,6 +407,15 @@ class MediaBot:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            if self.data_dir is not None:
+                with suppress(Exception):
+                    append_media_log(
+                        self.data_dir,
+                        "ERROR",
+                        f"专属媒体机器人异常退出：{type(exc).__name__}",
+                        timezone_name=self.timezone_name,
+                        counter="error",
+                    )
             log.error("MediaBot stopped (%s)", type(exc).__name__)
 
     async def close(self) -> None:

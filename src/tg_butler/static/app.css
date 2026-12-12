@@ -2138,6 +2138,146 @@ select:focus {
   width: min(640px, 100%);
 }
 
+.modal-dialog.is-wide {
+  width: min(760px, 100%);
+}
+
+/* ---------- Media Diagnostics & Drive Rules ---------- */
+.media-log-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.media-warn-banner {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--amber-soft);
+  border: 1px solid rgba(217, 119, 6, 0.3);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.readiness-pill.tone-ok {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+}
+
+.readiness-pill.tone-warn {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.readiness-pill.tone-err {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.drive-rules-list {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.drive-rule-item {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  background: var(--bg-subtle);
+  display: grid;
+  gap: 8px;
+}
+
+.drive-rule-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.drive-rule-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.drive-rule-name {
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.drive-rule-meta {
+  display: grid;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.drive-rule-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.drive-modal-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.drive-modal-grid .span-2 {
+  grid-column: span 2;
+}
+
+.drive-modal-grid .span-3 {
+  grid-column: span 3;
+}
+
+.drive-modal-checks {
+  grid-column: span 3;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  padding-top: 4px;
+}
+
+.drive-modal-checks .check {
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+
+.drive-mode-hint {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  line-height: 1.5;
+  background: var(--amber-soft);
+  border: 1px solid rgba(217, 119, 6, 0.28);
+  color: var(--text-primary);
+}
+
+@media (max-width: 760px) {
+  .drive-modal-grid,
+  .drive-modal-checks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .drive-modal-grid .span-2,
+  .drive-modal-grid .span-3,
+  .drive-modal-checks {
+    grid-column: span 1;
+  }
+}
+
 @keyframes modal-in {
   from { opacity: 0; transform: translateY(8px) scale(0.985); }
   to { opacity: 1; transform: translateY(0) scale(1); }

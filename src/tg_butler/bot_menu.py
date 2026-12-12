@@ -65,6 +65,7 @@ class TelegramMenu:
         on_changed: Callable[[], Awaitable[None]] | None = None,
         on_media_link: Callable[[list[str]], Awaitable[None]] | None = None,
         on_media_stop: Callable[[str], Awaitable[str]] | None = None,
+        on_media_confirm: Callable[[str, bool], Awaitable[tuple[bool, str, str]]] | None = None,
     ):
         self.base_url = f"https://api.telegram.org/bot{token}"
         self.admin_chat_id = int(admin_chat_id)
@@ -75,6 +76,7 @@ class TelegramMenu:
         self.pending: str | None = None
         self.on_changed = on_changed
         self.on_media_link = on_media_link
+        self.on_media_confirm = on_media_confirm
         self.on_media_stop = on_media_stop
         self._bg_tasks: set[asyncio.Task] = set()
         self._stopped = False
@@ -415,6 +417,35 @@ class TelegramMenu:
         if data.startswith(STOP_PREFIX):
             if self._is_admin({"callback_query": callback}, self.admin_chat_id):
                 await handle_stop_callback(self._call, callback, self.on_media_stop)
+            return
+        if data.startswith("media_dup:"):
+            parts = data.split(":", 2)
+            if len(parts) != 3 or parts[1] not in {"go", "cancel"} or self.on_media_confirm is None:
+                if callback_id:
+                    await self._answer_callback(callback_id)
+                raise ValueError("该确认已失效")
+            _, action, token = parts
+            _ok, html_msg, toast_msg = await self.on_media_confirm(token, action == "go")
+            if callback_id:
+                await self._call(
+                    "answerCallbackQuery",
+                    {"callback_query_id": callback_id, "text": toast_msg[:180]},
+                )
+            msg = callback.get("message") or {}
+            chat_id = (msg.get("chat") or {}).get("id")
+            msg_id = msg.get("message_id")
+            if chat_id is not None and msg_id is not None:
+                with suppress(RuntimeError):
+                    await self._call(
+                        "editMessageText",
+                        {
+                            "chat_id": int(chat_id),
+                            "message_id": int(msg_id),
+                            "text": html_msg,
+                            "parse_mode": "HTML",
+                            "reply_markup": {"inline_keyboard": []},
+                        },
+                    )
             return
         if callback_id:
             await self._answer_callback(callback_id)

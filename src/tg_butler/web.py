@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import secrets
 import subprocess
@@ -23,6 +24,7 @@ from waitress import serve
 
 from tg_butler.admin import AdminStore, web_options
 from tg_butler.config import NotificationCredentials, Settings, load_settings
+from tg_butler.media_log import read_media_log_lines, read_media_runtime
 from tg_butler.menu import configuration_lock, save_credentials, save_settings
 from tg_butler.store import Store
 from tg_butler.summary import check_connection, list_models, send_test_daily
@@ -58,8 +60,20 @@ SECTIONS = {
 }
 
 
-def system_control(action: str) -> str:
-    if action not in {"status", "start", "stop", "restart", "logs", "update"}:
+def system_control(action: str, stdin_data: str | None = None) -> str:
+    allowed = {
+        "status",
+        "start",
+        "stop",
+        "restart",
+        "logs",
+        "media-status",
+        "drive-rules-get",
+        "drive-rules-save",
+        "drive-rules-run",
+        "update",
+    }
+    if action not in allowed:
         raise ValueError("不支持的服务操作")
     if os.environ.get("TG_BUTLER_CONTROL_MODE") == "supervisor":
         if action == "update":
@@ -67,12 +81,21 @@ def system_control(action: str) -> str:
         command = ["/usr/local/bin/tg-butler-control", action]
     else:
         command = ["sudo", "-n", "/usr/local/libexec/tg-butler-control", action]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=30, check=False)
+    result = subprocess.run(
+        command,
+        input=stdin_data,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()
         if detail:
             raise ValueError(f"服务操作失败：{detail[-1000:]}")
         raise ValueError("服务操作失败，请运行 deploy/setup-web.sh 检查网页管理服务的安装和授权")
+    if action in {"media-status", "drive-rules-get", "drive-rules-save", "drive-rules-run"}:
+        return result.stdout[-262144:]
     return result.stdout[-20000:]
 
 
@@ -384,9 +407,16 @@ def create_app(config: Path, *, control=system_control) -> Flask:
                 values[key] = value
             if section == "ai" and supplied.get("clear_key") is True:
                 values["SUMMARY_API_KEY"] = ""
-            elif section == "media" and supplied.get("clear_media") is True:
-                values["TG_MEDIA_BOT_TOKEN"] = ""
-                values["TG_MEDIA_NOTIFY_CHAT_ID"] = ""
+            elif section == "media":
+                if supplied.get("clear_media") is True:
+                    values["TG_MEDIA_BOT_TOKEN"] = ""
+                    values["TG_MEDIA_NOTIFY_CHAT_ID"] = ""
+                elif not values.get("TG_MEDIA_BOT_TOKEN") and not values.get(
+                    "TG_MEDIA_NOTIFY_CHAT_ID"
+                ):
+                    raise ValueError(
+                        "请填写 Bot Token 和管理员用户 ID；如需清除请点击「清空专属机器人」。"
+                    )
             save_credentials(root / ".env", values, section, locked=True)
         if section == "application":
             gateway.clear_cache()
@@ -400,6 +430,68 @@ def create_app(config: Path, *, control=system_control) -> Flask:
         if action not in {"start", "stop", "restart", "logs"}:
             raise ValueError("无效服务操作")
         return jsonify(message=control(action) or "服务操作已提交，请查看服务状态与日志。")
+
+    @app.get("/api/media/logs")
+    @protected
+    def media_logs():
+        settings = load_settings(config)
+        runtime = read_media_runtime(settings.data_dir)
+        raw_lines = read_media_log_lines(settings.data_dir, limit=160)
+        lines = []
+        for ln in reversed(raw_lines):
+            ln = (
+                ln.replace("] [INFO] ", "] [信息] ")
+                .replace("] [WARNING] ", "] [警告] ")
+                .replace("] [ERROR] ", "] [错误] ")
+            )
+            lines.append(ln)
+        system = {}
+        system_error = ""
+        try:
+            raw = control("media-status").strip()
+            if raw:
+                system = json.loads(raw)
+        except Exception as exc:
+            system_error = str(exc)
+        return jsonify(
+            runtime=runtime,
+            media_log="\n".join(lines),
+            system=system,
+            system_error=system_error,
+        )
+
+    def _control_call(action: str, stdin_data: str | None = None) -> str:
+        return control(action) if stdin_data is None else control(action, stdin_data)
+
+    @app.get("/api/media/drive-rules")
+    @protected
+    def get_drive_rules():
+        raw = _control_call("drive-rules-get").strip()
+        data = json.loads(raw) if raw else {"rules": []}
+        return jsonify(rules=data.get("rules", []))
+
+    @app.post("/api/media/drive-rules")
+    @protected
+    def save_drive_rules():
+        body = request.get_json() or {}
+        if not isinstance(body, dict) or not isinstance(body.get("rules"), list):
+            raise ValueError("请求格式无效，缺少 rules 列表")
+        raw = _control_call("drive-rules-save", json.dumps(body, ensure_ascii=False)).strip()
+        data = json.loads(raw) if raw else {"rules": [], "message": "已保存"}
+        return jsonify(rules=data.get("rules", []), message=data.get("message", "已保存"))
+
+    @app.post("/api/media/drive-rules/run")
+    @protected
+    def run_drive_rule():
+        body = request.get_json() or {}
+        rid = str(body.get("rule_id") or "").strip()
+        if not rid:
+            raise ValueError("缺少 rule_id")
+        raw = _control_call(
+            "drive-rules-run", json.dumps({"rule_id": rid}, ensure_ascii=False)
+        ).strip()
+        data = json.loads(raw) if raw else {"message": "已触发后台同步"}
+        return jsonify(message=data.get("message", "已触发后台同步"))
 
     @app.post("/api/update")
     @protected

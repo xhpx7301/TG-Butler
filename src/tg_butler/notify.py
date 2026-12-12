@@ -36,29 +36,35 @@ class Notifier:
         self.dropped = 0
 
     async def send(
-        self, text: str, parse_mode: str | None = None, reply_markup: dict | None = None
+        self,
+        text: str,
+        parse_mode: str | None = None,
+        reply_markup: dict | None = None,
     ) -> None:
         async with self.lock:
             parts = chunks(text)
-            for index, part in enumerate(parts):
-                markup = reply_markup if index == len(parts) - 1 else None
+            for idx, part in enumerate(parts):
+                markup = reply_markup if idx == len(parts) - 1 else None
                 await self._send_part(part, parse_mode, markup)
 
     async def _send_part(
-        self, text: str, parse_mode: str | None = None, reply_markup: dict | None = None
+        self,
+        text: str,
+        parse_mode: str | None = None,
+        reply_markup: dict | None = None,
     ) -> None:
         for attempt in range(3):
             try:
-                response = await self.http.post(
-                    self._url,
-                    json={
-                        "chat_id": self.chat_id,
-                        "text": text,
-                        "link_preview_options": {"is_disabled": True},
-                        **({"parse_mode": parse_mode} if parse_mode else {}),
-                        **({"reply_markup": reply_markup} if reply_markup else {}),
-                    },
-                )
+                payload: dict = {
+                    "chat_id": self.chat_id,
+                    "text": text,
+                    "link_preview_options": {"is_disabled": True},
+                }
+                if parse_mode:
+                    payload["parse_mode"] = parse_mode
+                if reply_markup is not None:
+                    payload["reply_markup"] = reply_markup
+                response = await self.http.post(self._url, json=payload)
             except httpx.TransportError:
                 if attempt == 2:
                     raise RuntimeError("Telegram notification network failure") from None
@@ -82,7 +88,10 @@ class Notifier:
         raise RuntimeError("Telegram notification attempts exhausted")
 
     def enqueue(
-        self, text: str, parse_mode: str | None = None, reply_markup: dict | None = None
+        self,
+        text: str,
+        parse_mode: str | None = None,
+        reply_markup: dict | None = None,
     ) -> bool:
         return self._enqueue((text, None, None, parse_mode, reply_markup))
 
@@ -91,7 +100,9 @@ class Notifier:
     ) -> None:
         self._enqueue((text, from_chat_id, message_id, parse_mode, None))
 
-    def _enqueue(self, item: tuple[str, int | None, int | None, str | None, dict | None]) -> bool:
+    def _enqueue(
+        self, item: tuple[str, int | None, int | None, str | None, dict | None]
+    ) -> bool:
         try:
             self.queue.put_nowait(item)
             return True
