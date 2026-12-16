@@ -174,7 +174,7 @@ def _interactive_login(profile: Path) -> None:
             url = f"http://127.0.0.1:{NOVNC_PORT}/vnc.html?autoconnect=1&resize=scale"
             print(f"打开 {url}", flush=True)
             print(f"本次远程浏览器连接密码：{password}", flush=True)
-            print("在 NodeSeek 官网完成登录，然后关闭 Chromium 窗口（Ctrl+Shift+W）。", flush=True)
+            print("登录 NodeSeek 后，从远程 Chromium 的 ⋮ 菜单选择 Exit（退出）。", flush=True)
             if browser.wait(timeout=600) != 0:
                 raise RuntimeError("Chromium 意外退出，请重新打开登录窗口。")
     with _context(profile) as context:

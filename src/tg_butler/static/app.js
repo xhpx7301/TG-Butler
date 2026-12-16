@@ -3596,7 +3596,7 @@ async function loadNodeSeek() {
     login.hidden = !usesBrowser;
     login.addEventListener("click", () => {
       const guide = document.createElement("p");
-      guide.textContent = "在电脑终端运行此命令，把 SSH主机 替换成部署 TG-Butler 的服务器。随后打开终端显示的本地浏览器连接，在 NodeSeek 官网输入账号密码并完成验证。";
+      guide.textContent = "在电脑终端运行此命令，把 SSH主机 替换成部署 TG-Butler 的服务器。打开终端显示的本地地址，在远程 Chromium 登录 NodeSeek。登录后从 Chromium 的 ⋮ 菜单退出。";
       const command = document.createElement("input");
       command.readOnly = true;
       command.setAttribute("aria-label", "打开服务器浏览器的 SSH 命令");

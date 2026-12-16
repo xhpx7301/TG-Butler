@@ -435,7 +435,7 @@ sudo -u tgbutler /opt/tg-butler/.venv/bin/pip install '/opt/tg-butler[nodeseek-b
 
 1. 在 TG-Butler 网页添加账号，登录方式选择 **在服务器浏览器登录账号**。保存后在账号卡片点 **浏览器登录**。
 2. 把弹窗中的 SSH 命令复制到**自己的电脑终端**，将其中的 `SSH主机` 替换成服务器地址或 SSH 别名。通过终端显示的本地地址和本次连接密码打开 Chromium。连接只通过 SSH 转发，无需开放 VNC 端口。
-3. 在 Chromium 打开的 NodeSeek 官网输入该论坛的账号密码，完成 Cloudflare 验证以及站点要求的两步验证。登录成功后关闭 Chromium 窗口（`Ctrl+Shift+W`）。终端提示会话已保存后，回 TG-Butler 点 **刷新结果**，再点 **立即签到**。
+3. 在 Chromium 打开的 NodeSeek 官网输入该论坛的账号密码，完成 Cloudflare 验证以及站点要求的两步验证。登录成功后，从远程 Chromium 的 **⋮ → Exit（退出）** 退出。终端提示会话已保存后，回 TG-Butler 点 **刷新结果**，再点 **立即签到**。
 4. 为第二个账号重复以上步骤。每个账号使用单独的服务器浏览器资料。TG-Butler 只使用该浏览器会话，NodeSeek 密码直接提交给论坛官网。
 
 遇到 Cloudflare 验证或登录失效时，该账号会暂停自动签到。在账号卡片点 **浏览器登录** 重新完成验证，再手动签到确认。若正常使用的服务器浏览器仍被站点拦截，需要由 NodeSeek 放行。
