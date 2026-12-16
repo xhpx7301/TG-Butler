@@ -1051,7 +1051,7 @@ class NodeSeekAccounts:
                 if status in {"blocked", "login_required"}:
                     records[account_id].browser_ready = False
                 self._write(records)
-            if scheduled and self.on_notify and settings.notify_on != "off":
+            if self.on_notify and settings.notify_on != "off":
                 if settings.notify_on == "all" or status not in COMPLETED:
                     try:
                         self.on_notify(account.name, last)

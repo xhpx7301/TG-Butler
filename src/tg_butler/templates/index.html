@@ -462,13 +462,13 @@
                   </select>
                   <small id="ns-fetcher-status">Cookie 账号默认使用的请求方式；小内存主机优先普通 HTTPS 或 cloudscraper，遇到 JS 验证再切换 FlareSolverr。</small>
                 </label>
-                <label>自动签到 Telegram 通知
+                <label>Telegram 签到通知
                   <select id="ns-notify-on" name="notify_on">
                     <option value="off">不发送通知</option>
                     <option value="failure">仅失败或需验证时通知</option>
-                    <option value="all">每次自动签到都通知</option>
+                    <option value="all">每次签到都通知</option>
                   </select>
-                  <small>使用系统已保存的监控机器人凭据发送；未配置 Telegram 时自动跳过。</small>
+                  <small>使用监控机器人凭据发送；当天已完成后的重复手动点击不会重复发送。</small>
                 </label>
               </div>
 

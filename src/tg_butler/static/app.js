@@ -3760,6 +3760,8 @@ function renderNodeSeekAccounts(accounts) {
     dateStyle: "short",
     timeStyle: "short",
   });
+  const cstDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" });
+  const todayCst = cstDay.format(new Date());
   if (!accounts.length) {
     const empty = document.createElement("p");
     empty.className = "empty-state span-2";
@@ -3791,13 +3793,27 @@ function renderNodeSeekAccounts(accounts) {
       find("detail").textContent = `${date} · ${account.last.message}`;
     }
 
+    const completedToday = Boolean(
+      account.last
+      && ["success", "already"].includes(account.last.status)
+      && cstDay.format(new Date(account.last.attempted_at)) === todayCst,
+    );
     const path = "nodeseek/accounts/" + account.id;
     const run = find("run");
     run.disabled = browserNeeded;
+    run.textContent = completedToday ? "今日已签" : "立即签到";
+    run.className = `${completedToday ? "btn-secondary" : "btn-primary"} btn-sm`;
+    if (completedToday) {
+      run.title = "今日已完成签到，点击不会重复请求或重复发送通知";
+    }
     run.addEventListener("click", () => withLoading(run, async () => {
       const result = await api(path + "/run", {});
       await loadNodeSeek();
-      toast(result.message, ["success", "already"].includes(result.status) ? "success" : "error");
+      if (result.skipped_duplicate) {
+        toast(`今日已完成签到，未重复提交（${result.message}）`, "info");
+      } else {
+        toast(result.message, ["success", "already"].includes(result.status) ? "success" : "error");
+      }
     }));
     const login = find("login");
     login.hidden = !usesBrowser;

@@ -60,7 +60,13 @@ def test_nodeseek_web_flow_does_not_require_telegram_service(web, monkeypatch):
     path = f"{url}/{account['id']}"
     edited = client.post(path, json={"name": "备用账号", "mode": "random"}, headers=headers)
     assert edited.status_code == 200
-    assert client.post(path + "/run", json={}, headers=headers).json["status"] == "success"
+    first_run = client.post(path + "/run", json={}, headers=headers).json
+    assert first_run["status"] == "success"
+    assert first_run["skipped_duplicate"] is False
+    repeat_run = client.post(path + "/run", json={}, headers=headers).json
+    assert repeat_run["status"] == "success"
+    assert repeat_run["skipped_duplicate"] is True
+    assert request.call_count == 1
     assert request.call_args.args[0].cookie.get_secret_value() == "session=test-private-session"
     assert request.call_args.args[0].mode == "random"
     assert client.post(path + "/delete", json={}, headers=headers).status_code == 200

@@ -615,8 +615,18 @@ def create_app(config: Path, *, control=system_control) -> Flask:
     @app.post("/api/nodeseek/accounts/<account_id>/run")
     @protected
     def run_nodeseek_account(account_id):
+        before = next(
+            (item.get("last") for item in nodeseek.list() if item["id"] == account_id),
+            None,
+        )
         result = nodeseek.run(account_id)
-        return jsonify(result.model_dump(mode="json"))
+        skipped_duplicate = bool(
+            before
+            and before.get("status") in NODESEEK_COMPLETED
+            and result.status in NODESEEK_COMPLETED
+            and datetime.fromisoformat(before["attempted_at"]) == result.attempted_at
+        )
+        return jsonify(**result.model_dump(mode="json"), skipped_duplicate=skipped_duplicate)
 
     @app.get("/api/media/logs")
     @protected

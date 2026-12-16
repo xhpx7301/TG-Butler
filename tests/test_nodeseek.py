@@ -371,6 +371,26 @@ def test_scheduled_run_triggers_notification_on_failure(tmp_path, monkeypatch):
     assert sent == [("测试号", "blocked")]
 
 
+def test_manual_run_notifies_once_and_skips_duplicate_same_day(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "tg_butler.nodeseek.submit_attendance",
+        Mock(return_value=("success", "签到成功，获得 5 个鸡腿。")),
+    )
+    sent = []
+    accounts = NodeSeekAccounts(
+        tmp_path, on_notify=lambda name, res: sent.append((name, res.status))
+    )
+    accounts.save_settings(NodeSeekRequestSettings(notify_on="all"))
+    accounts.save(AccountSettings(name="测试号", at="08:00", cookie="session=x"))
+    account_id = accounts.list()[0]["id"]
+
+    first = accounts.run(account_id)
+    second = accounts.run(account_id)
+    assert first is not None and first.status == "success"
+    assert second is not None and second.attempted_at == first.attempted_at
+    assert sent == [("测试号", "success")]
+
+
 def test_browser_ssh_override_validation():
     valid = NodeSeekRequestSettings.model_validate(
         {"browser": {"ssh_host": "oracle-tyo", "ssh_port": 28377, "ssh_user": "root"}}
