@@ -5,6 +5,13 @@ let state = null;
 let currentPage = "overview";
 let currentRunsFilter = "all";
 let currentSettingsTab = "runtime";
+let runtimeLogsPayload = null;
+let currentRuntimeModule = "all";
+let currentRuntimeSubview = null;
+let runtimeLevelFilter = "all";
+let runtimeSearchQuery = "";
+let runtimeAutoPoll = false;
+let runtimeLogsPollTimer = null;
 let lastSyncAt = null;
 let loginCountdownTimer = null;
 let loginExpiresAt = 0;
@@ -29,6 +36,7 @@ const $ = (id) => document.getElementById(id);
 
 const VALID_PAGES = new Set([
   "overview",
+  "logs",
   "groups",
   "checkins",
   "nodeseek",
@@ -41,6 +49,7 @@ const VALID_PAGES = new Set([
 
 const PAGE_TITLES = {
   overview: "运行概览",
+  logs: "运行日志与状态",
   groups: "监控群组",
   checkins: "定时签到",
   nodeseek: "NodeSeek",
@@ -53,6 +62,7 @@ const PAGE_TITLES = {
 
 const PAGE_SUMMARIES = {
   overview: "服务状态、配置就绪度与最近执行记录",
+  logs: "全功能模块实时健康状态、活跃任务与统一运行日志中心",
   groups: "在工作台内直接选取群组、群成员或解析 @用户名",
   checkins: "管理每日定时签到命令、时间与回复确认",
   nodeseek: "管理论坛账号、每日签到时间和签到结果",
@@ -719,6 +729,7 @@ function showLogin() {
   setMenuOpen(false, false);
   closeModal(null);
   closeNodeSeekEditor();
+  stopRuntimeLogsPoll();
   $("dirty-bar").hidden = true;
   $("login").hidden = false;
   $("dashboard").hidden = true;
@@ -777,19 +788,37 @@ function navigate(page, { pushHash = true } = {}) {
   } else {
     closeNodeSeekEditor();
   }
-  if (page === "media" && state) {
+  if (page === "logs" && state) {
+    loadRuntimeLogs().catch((error) => toast(error.message, "error"));
+  } else if (page === "media" && state) {
     loadDriveRules().catch(() => {});
-    loadMediaLogs().catch(() => {});
-  } else if (mediaLogsPollTimer) {
-    clearTimeout(mediaLogsPollTimer);
-    mediaLogsPollTimer = null;
+    loadMediaHealthSummary().catch(() => {});
+  } else {
+    stopRuntimeLogsPoll();
   }
 }
 
+function parseHashTarget(rawHash) {
+  const cleaned = String(rawHash || "").replace(/^#/, "");
+  if (cleaned.startsWith("logs/")) {
+    const mod = cleaned.slice("logs/".length).trim();
+    return { page: "logs", module: mod || "all" };
+  }
+  return { page: VALID_PAGES.has(cleaned) ? cleaned : "overview", module: null };
+}
+
 window.addEventListener("hashchange", () => {
-  const hashPage = location.hash.replace(/^#/, "");
-  if (VALID_PAGES.has(hashPage) && hashPage !== currentPage && !$("dashboard").hidden) {
-    navigate(hashPage, { pushHash: false });
+  const target = parseHashTarget(location.hash);
+  if (target.module) {
+    currentRuntimeModule = target.module;
+    currentRuntimeSubview = null;
+  }
+  if (VALID_PAGES.has(target.page) && !$("dashboard").hidden) {
+    if (target.page !== currentPage) {
+      navigate(target.page, { pushHash: false });
+    } else if (target.page === "logs") {
+      renderRuntimeLogsCenter();
+    }
   }
 });
 
@@ -4137,10 +4166,16 @@ async function load({ preserveDirty = false } = {}) {
   if (currentPage === "settings") {
     await Promise.all([loadBackups().catch(() => {}), loadCacheStats().catch(() => {})]);
   }
+  if (currentPage === "logs") {
+    await loadRuntimeLogs().catch(() => {});
+  }
   if (currentPage === "media") {
-    await Promise.all([loadDriveRules().catch(() => {}), loadMediaLogs().catch(() => {})]);
+    await Promise.all([loadDriveRules().catch(() => {}), loadMediaHealthSummary().catch(() => {})]);
   }
   if (currentPage === "nodeseek") await loadNodeSeek();
+  if (currentPage !== "logs" && currentPage !== "media") {
+    refreshRuntimeNavBadge().catch(() => {});
+  }
 }
 
 async function saveConfig(change, { clearDirtyPage = null } = {}) {
@@ -4766,8 +4801,12 @@ for (const button of document.querySelectorAll("[data-service]")) {
       $("logged-user").textContent = info.username;
       $("user-avatar").textContent = (info.username || "A").slice(0, 1).toUpperCase();
       fill("admin-form", { username: info.username });
-      const initialHash = location.hash.replace(/^#/, "");
-      navigate(VALID_PAGES.has(initialHash) ? initialHash : "overview", { pushHash: true });
+      const initialTarget = parseHashTarget(location.hash);
+      if (initialTarget.module) {
+        currentRuntimeModule = initialTarget.module;
+        currentRuntimeSubview = null;
+      }
+      navigate(initialTarget.page, { pushHash: !initialTarget.module });
       await load();
     } else {
       showLogin();
@@ -4777,11 +4816,7 @@ for (const button of document.querySelectorAll("[data-service]")) {
   }
 })();
 
-/* ---------- Media & Emby Runtime Logs ---------- */
-let mediaLogsPayload = null;
-let currentMediaTab = "tg";
-let mediaLogsPollTimer = null;
-
+/* ---------- Unified Runtime Logs & Status Center ---------- */
 function formatMediaBytes(bytes) {
   const n = Number(bytes || 0);
   if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(2)} GB`;
@@ -4790,338 +4825,584 @@ function formatMediaBytes(bytes) {
   return `${n} B`;
 }
 
-function formatMediaSpeed(bps) {
-  const n = Math.max(0, Number(bps || 0));
-  if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MB/s`;
-  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB/s`;
-  return `${Math.round(n)} B/s`;
-}
-
-function formatMediaEta(seconds) {
-  const sec = Math.max(0, Math.round(Number(seconds || 0)));
-  if (sec < 60) return `${sec}s`;
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return m >= 60 ? `${Math.floor(m / 60)}h${m % 60}m` : `${m}m${s}s`;
-}
-
-function makeHealthPill(label, text, tone) {
-  const pill = document.createElement("span");
-  pill.className = `readiness-pill tone-${tone}`;
+function makeHealthPill(label, text, tone, onClick = null) {
+  const pill = document.createElement(onClick ? "button" : "span");
+  if (onClick) {
+    pill.type = "button";
+    pill.addEventListener("click", onClick);
+  }
+  pill.className = `readiness-pill tone-${tone || "neutral"}${onClick ? " is-clickable" : ""}`;
   pill.textContent = `${label}：${text}`;
   return pill;
 }
 
-function zhServiceState(value) {
-  return (
-    {
-      active: "运行中",
-      inactive: "未运行",
-      failed: "启动失败",
-      activating: "启动中",
-      deactivating: "停止中",
-      running: "运行中",
-      exited: "已退出",
-      restarting: "重启中",
-      paused: "已暂停",
-      dead: "已停止",
-      healthy: "健康",
-      unhealthy: "异常",
-      starting: "启动检查中",
-      none: "无健康检查",
-      unknown: "未知",
-    }[value] ||
-    value ||
-    "未知"
-  );
-}
-
-function zhLogLevel(level) {
-  return { INFO: "信息", WARNING: "警告", ERROR: "错误" }[level] || level || "信息";
-}
-
-function renderMediaLogsView() {
-  const outputEl = $("media-log-output");
-  const titleEl = $("media-log-title");
-  if (!outputEl || !mediaLogsPayload) return;
-
-  const runtime = mediaLogsPayload.runtime || {};
-  const sys = mediaLogsPayload.system || {};
-  const logs = sys.logs || {};
-  const inbox = sys.inbox || {};
-
-  if (currentMediaTab === "tg") {
-    if (titleEl) titleEl.textContent = "TG-Butler 媒体下载与监听日志（最新在最上方）";
-    const lines = [];
-    if (runtime.started_at) {
-      lines.push(
-        `[运行摘要] 启动时间=${runtime.started_at} | 账号=${runtime.account_name || runtime.account_id || "-"} | 保存目录=${runtime.download_dir || "-"} | 并发=${runtime.max_concurrent || "-"}`
-      );
-      const c = runtime.counters || {};
-      lines.push(`[累计统计] 已下载=${c.downloaded || 0} | 跳过=${c.skipped || 0} | 失败=${c.error || 0}`);
-      if (runtime.last_event && runtime.last_event.message) {
-        lines.push(
-          `[最近事件] ${runtime.last_event.time} [${zhLogLevel(runtime.last_event.level)}] ${runtime.last_event.message}`
-        );
-      }
-      const activeList = Array.isArray(runtime.active_downloads) ? runtime.active_downloads : [];
-      if (activeList.length) {
-        for (const item of activeList) {
-          if (item.status === "queued") {
-            const sizeTxt = item.total_bytes > 0 ? ` (${formatMediaBytes(item.total_bytes)})` : "";
-            lines.push(`[排队等待] ${item.filename || "-"}${sizeTxt} | 来源=${item.trigger || "-"}`);
-          } else {
-            const done = Number(item.downloaded_bytes || 0);
-            const total = Number(item.total_bytes || 0);
-            const spd = Number(item.speed_bps || item.avg_speed_bps || 0);
-            const pct = total > 0 ? `${((done / total) * 100).toFixed(1)}%` : "计算中";
-            const sizePart =
-              total > 0 ? `${formatMediaBytes(done)} / ${formatMediaBytes(total)}` : formatMediaBytes(done);
-            const etaPart = total > done && spd > 1024 ? ` | 剩余≈${formatMediaEta((total - done) / spd)}` : "";
-            lines.push(
-              `[正在下载] ${item.filename || "-"} | 进度=${pct} (${sizePart}) | 当前速度=${formatMediaSpeed(spd)}${etaPart} | 来源=${item.trigger || "-"}`
-            );
-          }
-        }
-      } else {
-        lines.push("[当前下载] 空闲（当前无正在下载的视频）");
-      }
-      lines.push("");
-    }
-    if (mediaLogsPayload.media_log) {
-      lines.push("=== 媒体业务日志（最新在上方 · media.log） ===", mediaLogsPayload.media_log, "");
-    }
-    if (logs.tg_butler_journal) {
-      lines.push("=== 任务服务系统日志（最新在上方 · tg-butler.service） ===", logs.tg_butler_journal);
-    }
-    outputEl.textContent = lines.join("\n") || "暂无媒体运行日志。";
-  } else if (currentMediaTab === "emby") {
-    if (titleEl) titleEl.textContent = "Emby 容器、Google Drive 挂载与云盘同步状态（最新在最上方）";
-    const lines = [];
-    const mounts = Array.isArray(sys.drive_mounts) ? sys.drive_mounts : [];
-    if (mounts.length) {
-      for (const m of mounts) {
-        const libPart = m.library_name ? ` | 媒体库=${m.library_name}` : "";
-        lines.push(
-          `[Google Drive 挂载 · ${m.name}] 服务=${zhServiceState(m.service)} | ${m.mount_path}=${m.mounted ? "已挂载" : "未挂载"}${libPart}`
-        );
-      }
-    } else {
-      lines.push(
-        `[Google Drive 挂载] 服务状态=${zhServiceState(sys.emby_drive_service)} | 挂载点(/srv/emby-drive/TG-Emby)=${sys.emby_drive_mounted ? "已挂载" : "未挂载"}`
-      );
-    }
-    const embyC = sys.emby_container || {};
-    lines.push(
-      `[Emby 媒体容器] 运行状态=${zhServiceState(embyC.status)} | 健康状态=${zhServiceState(embyC.health)}`
-    );
-    const activeSyncs = Array.isArray(sys.drive_sync_active) ? sys.drive_sync_active : [];
-    if (activeSyncs.length) {
-      for (const s of activeSyncs) {
-        const sincePart = s.since ? `自 ${s.since} · ` : "";
-        lines.push(
-          `[云盘正在同步] ${s.name}：${s.src_dir} -> ${s.dest} (${sincePart}${s.progress || "后台上传中..."})`
-        );
-      }
-    } else {
-      lines.push("[云盘多目录同步] 当前空闲（按规则间隔自动巡检）");
-    }
-    lines.push("");
-    if (logs.archive_log) {
-      const recentSync = logs.archive_log.split("\n").slice(0, 12).join("\n");
-      lines.push("=== Google Drive 同步最近记录（最新在上方） ===", recentSync, "");
-    }
-    if (logs.emby_container_logs) {
-      lines.push("=== Emby 容器运行日志（最新在上方） ===", logs.emby_container_logs, "");
-    }
-    if (logs.emby_drive_journal) {
-      lines.push("=== Google Drive 挂载服务日志（最新在上方） ===", logs.emby_drive_journal);
-    }
-    outputEl.textContent = lines.join("\n") || "暂无 Emby 与挂载日志。";
-  } else {
-    if (titleEl) titleEl.textContent = "TG-Emby 文件与 Google Drive 归档日志（最新在最上方）";
-    const lines = [];
-    const activeSyncs = Array.isArray(sys.drive_sync_active) ? sys.drive_sync_active : [];
-    for (const s of activeSyncs) {
-      const sincePart = s.since ? `自 ${s.since} · ` : "";
-      lines.push(
-        `[正在上传] ${s.name}：${s.src_dir} -> ${s.dest} (${sincePart}${s.progress || "后台上传中..."})`
-      );
-    }
-    lines.push(
-      `[本地与云盘] ${inbox.dir || "/Aurora/TG-Emby"} | 本地文件=${inbox.file_count ?? 0} 个 (${formatMediaBytes(inbox.total_bytes)}) | 云盘已备份=${inbox.archived_count ?? 0} 个 (${formatMediaBytes(inbox.archived_bytes)})`
-    );
-    lines.push("");
-    const files = inbox.files || [];
-    if (files.length) {
-      lines.push("=== 本地 TG-Emby 文件列表（最新修改在上方） ===");
-      for (const f of files) {
-        lines.push(`${f.mtime}  ${formatMediaBytes(f.size).padStart(9)}  ${f.name}`);
-      }
-    } else {
-      lines.push("（当前 /Aurora/TG-Emby 为空）");
-    }
-    lines.push("");
-    lines.push("=== Google Drive 多目录同步日志（最新在上方 · /var/log/drive-sync.log） ===");
-    lines.push(logs.archive_log || "（暂无同步日志记录）");
-    outputEl.textContent = lines.join("\n");
+function stopRuntimeLogsPoll() {
+  if (runtimeLogsPollTimer) {
+    clearTimeout(runtimeLogsPollTimer);
+    runtimeLogsPollTimer = null;
   }
 }
 
-async function loadMediaLogs() {
+function openLogsPage(moduleId = "all", subviewId = null) {
+  currentRuntimeModule = moduleId || "all";
+  currentRuntimeSubview = subviewId || null;
+  navigate("logs", { pushHash: false });
+  const targetHash = currentRuntimeModule === "all" ? "#logs" : `#logs/${currentRuntimeModule}`;
+  if (location.hash !== targetHash) {
+    history.replaceState(null, "", targetHash);
+  }
+  if (runtimeLogsPayload) {
+    renderRuntimeLogsCenter();
+  }
+}
+
+function updateRuntimeNavBadge(payload) {
+  const badge = $("nav-badge-logs");
+  if (!badge || !payload) return;
+  const overall = payload.overall || {};
+  const activeCount = Number(overall.active_task_count || 0);
+  const errCount = Number(overall.err_count || 0);
+  const warnCount = Number(overall.warn_count || 0);
+  badge.classList.remove("tone-ok", "tone-warn", "tone-err");
+  if (activeCount > 0) {
+    badge.textContent = `${activeCount} 进行中`;
+    badge.classList.add("tone-ok");
+    badge.hidden = false;
+  } else if (errCount > 0) {
+    badge.textContent = `${errCount} 异常`;
+    badge.classList.add("tone-err");
+    badge.hidden = false;
+  } else if (warnCount > 0) {
+    badge.textContent = `${warnCount} 提醒`;
+    badge.classList.add("tone-warn");
+    badge.hidden = false;
+  } else {
+    badge.textContent = "";
+    badge.hidden = true;
+  }
+}
+
+function getRuntimeSubviews(moduleId, payload) {
+  const modules = Array.isArray(payload?.modules) ? payload.modules : [];
+  if (moduleId === "all") {
+    const views = [
+      {
+        id: "events",
+        label: "全功能业务日志",
+        title: "全功能统一运行日志（最新在最上方）",
+      },
+    ];
+    for (const extra of payload?.global_extra_views || []) {
+      views.push(extra);
+    }
+    return views;
+  }
+  const mod = modules.find((m) => m.id === moduleId);
+  if (!mod) {
+    return [{ id: "events", label: "业务日志", title: "模块运行日志（最新在最上方）" }];
+  }
+  const extras = Array.isArray(mod.extra_views) ? mod.extra_views : [];
+  if (moduleId === "media" && extras.length) {
+    return [
+      ...extras,
+      {
+        id: "events",
+        label: "统一事件流",
+        title: `${mod.name} 统一业务事件流（最新在最上方）`,
+      },
+    ];
+  }
+  return [
+    {
+      id: "events",
+      label: `${mod.name}日志`,
+      title: `${mod.name} 运行状态与业务日志（最新在最上方）`,
+    },
+    ...extras,
+  ];
+}
+
+function formatRuntimeEventLine(ev, includeModule) {
+  const modPart = includeModule ? ` [${ev.module_name || ev.module}]` : "";
+  return `[${ev.ts || "-"}] [${ev.level_zh || ev.level || "信息"}]${modPart} ${ev.message || ""}`;
+}
+
+function lineMatchesLevel(line, levelFilter) {
+  if (levelFilter === "all") return true;
+  const upper = line.toUpperCase();
+  const isErr =
+    line.includes("[错误]") ||
+    line.includes("❌") ||
+    line.includes("失败") ||
+    line.includes("异常") ||
+    upper.includes("[ERROR]") ||
+    upper.includes("ERROR:");
+  if (levelFilter === "err") return isErr;
+  const isWarn =
+    isErr ||
+    line.includes("[警告]") ||
+    line.includes("[限流重试]") ||
+    line.includes("⚠️") ||
+    line.includes("超时") ||
+    upper.includes("[WARNING]") ||
+    upper.includes("WARN:");
+  return isWarn;
+}
+
+function renderRuntimeLogTerminal() {
+  const outputEl = $("runtime-log-output");
+  const titleEl = $("runtime-log-title");
+  const countEl = $("runtime-log-count");
+  const clearBtn = $("clear-runtime-filter");
+  const subviewWrap = $("runtime-subview-tabs");
+  if (!outputEl || !runtimeLogsPayload) return;
+
+  const modules = Array.isArray(runtimeLogsPayload.modules) ? runtimeLogsPayload.modules : [];
+  if (
+    currentRuntimeModule !== "all" &&
+    !modules.some((m) => m.id === currentRuntimeModule)
+  ) {
+    currentRuntimeModule = "all";
+  }
+
+  const subviews = getRuntimeSubviews(currentRuntimeModule, runtimeLogsPayload);
+  if (!currentRuntimeSubview || !subviews.some((v) => v.id === currentRuntimeSubview)) {
+    currentRuntimeSubview = subviews[0].id;
+  }
+
+  if (subviewWrap) {
+    if (subviews.length > 1) {
+      subviewWrap.replaceChildren(
+        ...subviews.map((v) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.textContent = v.label;
+          btn.classList.toggle("is-active", v.id === currentRuntimeSubview);
+          btn.setAttribute("aria-selected", String(v.id === currentRuntimeSubview));
+          btn.addEventListener("click", () => {
+            currentRuntimeSubview = v.id;
+            renderRuntimeLogTerminal();
+          });
+          return btn;
+        })
+      );
+      subviewWrap.hidden = false;
+    } else {
+      subviewWrap.replaceChildren();
+      subviewWrap.hidden = true;
+    }
+  }
+
+  const activeView = subviews.find((v) => v.id === currentRuntimeSubview) || subviews[0];
+  if (titleEl) titleEl.textContent = activeView.title || activeView.label;
+
+  const search = runtimeSearchQuery.trim().toLowerCase();
+  const hasFilter = runtimeLevelFilter !== "all" || Boolean(search);
+  if (clearBtn) clearBtn.hidden = !hasFilter;
+
+  if (activeView.id === "events") {
+    const allEvents = Array.isArray(runtimeLogsPayload.events) ? runtimeLogsPayload.events : [];
+    const filteredEvents = allEvents.filter((ev) => {
+      if (currentRuntimeModule !== "all" && ev.module !== currentRuntimeModule) return false;
+      if (runtimeLevelFilter === "err" && ev.level !== "ERROR") return false;
+      if (runtimeLevelFilter === "warn" && ev.level !== "WARNING" && ev.level !== "ERROR") {
+        return false;
+      }
+      if (search) {
+        const hay = `${ev.ts} ${ev.module_name} ${ev.module} ${ev.level_zh} ${ev.message}`.toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+
+    const lines = [];
+    if (!hasFilter) {
+      if (currentRuntimeModule === "all") {
+        const ov = runtimeLogsPayload.overall || {};
+        lines.push(
+          `[全局汇总] 统计时间=${runtimeLogsPayload.generated_at || "-"} | 正常模块=${ov.ok_count ?? 0} | 待关注=${ov.warn_count ?? 0} | 异常=${ov.err_count ?? 0} | 活跃任务=${ov.active_task_count ?? 0}`
+        );
+        lines.push("");
+      } else {
+        const mod = modules.find((m) => m.id === currentRuntimeModule);
+        if (mod && Array.isArray(mod.summary_lines) && mod.summary_lines.length) {
+          lines.push(...mod.summary_lines, "");
+        }
+      }
+    }
+
+    if (filteredEvents.length) {
+      lines.push(
+        currentRuntimeModule === "all"
+          ? "=== 全功能业务事件日志（最新在上方 · runtime-events.jsonl） ==="
+          : "=== 模块业务事件日志（最新在上方 · runtime-events.jsonl） ==="
+      );
+      const showModule = currentRuntimeModule === "all";
+      for (const ev of filteredEvents) {
+        lines.push(formatRuntimeEventLine(ev, showModule));
+      }
+    } else if (hasFilter) {
+      lines.push("（当前筛选条件下暂无匹配的运行日志）");
+    } else {
+      lines.push("（暂无新的业务事件记录；服务运行、签到、日报、媒体下载或备份触发后将自动记录在此）");
+    }
+
+    outputEl.textContent = lines.join("\n");
+    if (countEl) countEl.textContent = `${filteredEvents.length} 条事件`;
+    return;
+  }
+
+  const rawText = String(activeView.content || "");
+  const rawLines = rawText ? rawText.split("\n") : [];
+  const filteredLines = hasFilter
+    ? rawLines.filter((ln) => {
+        if (!lineMatchesLevel(ln, runtimeLevelFilter)) return false;
+        if (search && !ln.toLowerCase().includes(search)) return false;
+        return true;
+      })
+    : rawLines;
+
+  outputEl.textContent =
+    filteredLines.join("\n") ||
+    (hasFilter ? "（当前筛选条件下暂无匹配日志行）" : "（暂无日志内容）");
+  if (countEl) {
+    countEl.textContent = hasFilter
+      ? `${filteredLines.length} / ${rawLines.length} 行`
+      : `${rawLines.length} 行`;
+  }
+}
+
+function renderRuntimeLogsCenter() {
+  if (!runtimeLogsPayload) return;
+  const payload = runtimeLogsPayload;
+
+  const genEl = $("runtime-generated-at");
+  if (genEl) {
+    genEl.textContent = payload.generated_at ? `更新于 ${payload.generated_at}` : "";
+    genEl.hidden = !payload.generated_at;
+  }
+
+  // 1. Global Health Pill Strip
+  const strip = $("runtime-health-strip");
+  if (strip) {
+    const label = document.createElement("span");
+    label.className = "readiness-label";
+    label.textContent = "运行体检";
+    const pills = [label];
+    for (const item of payload.health_pills || []) {
+      pills.push(
+        makeHealthPill(item.label, item.value, item.tone, () => {
+          selectRuntimeModule(item.module || "all");
+        })
+      );
+    }
+    strip.replaceChildren(...pills);
+  }
+
+  // 2. Unified Warnings Stack
+  const warnWrap = $("runtime-warnings");
+  if (warnWrap) {
+    const warnings = Array.isArray(payload.warnings) ? payload.warnings : [];
+    if (warnings.length) {
+      warnWrap.replaceChildren(
+        ...warnings.map((w) => {
+          const item = document.createElement("div");
+          item.className = `runtime-warning-item level-${w.level === "err" ? "err" : "warn"}`;
+          const text = document.createElement("span");
+          text.textContent = `${w.level === "err" ? "🚨" : "⚠️"} ${w.message}`;
+          const tag = document.createElement("span");
+          tag.className = "runtime-warning-tag";
+          tag.textContent = w.module_name || w.module || "系统";
+          item.append(text, tag);
+          return item;
+        })
+      );
+      warnWrap.hidden = false;
+    } else {
+      warnWrap.replaceChildren();
+      warnWrap.hidden = true;
+    }
+  }
+
+  // 3. Active Tasks Strip
+  const tasksWrap = $("runtime-active-tasks");
+  if (tasksWrap) {
+    const tasks = Array.isArray(payload.active_tasks) ? payload.active_tasks : [];
+    if (tasks.length) {
+      tasksWrap.replaceChildren(
+        ...tasks.map((t) => {
+          const card = document.createElement("div");
+          card.className = "runtime-task-card";
+          const head = document.createElement("div");
+          head.className = "runtime-task-head";
+          const title = document.createElement("strong");
+          title.textContent = t.title || "后台任务进行中";
+          const detail = document.createElement("span");
+          detail.textContent = t.detail || "";
+          head.append(title, detail);
+          card.append(head);
+          if (typeof t.progress_pct === "number" && Number.isFinite(t.progress_pct)) {
+            const track = document.createElement("div");
+            track.className = "runtime-progress-track";
+            const fill = document.createElement("div");
+            fill.className = "runtime-progress-fill";
+            fill.style.width = `${Math.max(2, Math.min(100, t.progress_pct))}%`;
+            track.append(fill);
+            card.append(track);
+          }
+          return card;
+        })
+      );
+      tasksWrap.hidden = false;
+    } else {
+      tasksWrap.replaceChildren();
+      tasksWrap.hidden = true;
+    }
+  }
+
+  // 4. Module Status Cards Grid
+  const grid = $("runtime-modules-grid");
+  const modules = Array.isArray(payload.modules) ? payload.modules : [];
+  if (grid) {
+    grid.replaceChildren(
+      ...modules.map((mod) => {
+        const card = document.createElement("div");
+        card.className = `runtime-module-card status-${mod.status || "ok"}${
+          currentRuntimeModule === mod.id ? " is-selected" : ""
+        }`;
+        card.tabIndex = 0;
+        card.setAttribute("role", "button");
+        card.addEventListener("click", () => selectRuntimeModule(mod.id));
+        card.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            selectRuntimeModule(mod.id);
+          }
+        });
+
+        const head = document.createElement("div");
+        head.className = "runtime-module-head";
+        const nameEl = document.createElement("strong");
+        nameEl.textContent = mod.name;
+        const badge = document.createElement("span");
+        badge.className = `runtime-module-status tone-${mod.status || "ok"}`;
+        badge.textContent = mod.status_label || "正常";
+        head.append(nameEl, badge);
+
+        const summary = document.createElement("p");
+        summary.className = "runtime-module-summary";
+        summary.textContent = mod.summary || "";
+
+        const metricsWrap = document.createElement("div");
+        metricsWrap.className = "runtime-module-metrics";
+        for (const m of mod.metrics || []) {
+          const chip = document.createElement("span");
+          chip.className = `runtime-metric-chip tone-${m.tone || "neutral"}`;
+          chip.textContent = `${m.label}: ${m.value}`;
+          metricsWrap.append(chip);
+        }
+
+        const foot = document.createElement("div");
+        foot.className = "runtime-module-foot";
+        const hint = document.createElement("span");
+        hint.textContent = currentRuntimeModule === mod.id ? "当前正在查看此模块日志" : "点击筛选此模块日志";
+        foot.append(hint);
+        if (mod.target_page && mod.target_page !== "logs" && VALID_PAGES.has(mod.target_page)) {
+          const jumpBtn = document.createElement("button");
+          jumpBtn.type = "button";
+          jumpBtn.className = "runtime-module-jump";
+          jumpBtn.textContent = "前往配置 →";
+          jumpBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            navigate(mod.target_page);
+          });
+          foot.append(jumpBtn);
+        }
+
+        card.append(head, summary, metricsWrap, foot);
+        return card;
+      })
+    );
+  }
+
+  // 5. Module Filter Tabs
+  const tabBar = $("runtime-module-tabs");
+  if (tabBar) {
+    const tabItems = [{ id: "all", name: "全部模块", status: "ok" }, ...modules];
+    tabBar.replaceChildren(
+      ...tabItems.map((item) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.dataset.runtimeModule = item.id;
+        btn.classList.toggle("is-active", currentRuntimeModule === item.id);
+        btn.setAttribute("aria-selected", String(currentRuntimeModule === item.id));
+        btn.append(document.createTextNode(item.name));
+        if (item.id !== "all" && (item.status === "err" || item.status === "warn")) {
+          const dot = document.createElement("span");
+          dot.className = `runtime-tab-dot tone-${item.status}`;
+          btn.append(dot);
+        }
+        btn.addEventListener("click", () => selectRuntimeModule(item.id));
+        return btn;
+      })
+    );
+  }
+
+  renderRuntimeLogTerminal();
+}
+
+function selectRuntimeModule(moduleId) {
+  currentRuntimeModule = moduleId || "all";
+  currentRuntimeSubview = null;
+  if (currentPage === "logs") {
+    const targetHash = currentRuntimeModule === "all" ? "#logs" : `#logs/${currentRuntimeModule}`;
+    if (location.hash !== targetHash) {
+      history.replaceState(null, "", targetHash);
+    }
+  }
+  renderRuntimeLogsCenter();
+}
+
+function renderMediaCompactStatus(payload) {
   const strip = $("media-health-strip");
   const warnBox = $("media-watch-warning");
-  const outputEl = $("media-log-output");
-  if (!strip || !outputEl) return;
+  if (!strip || !payload) return;
 
-  const data = await api("media/logs");
-  mediaLogsPayload = data;
-  const runtime = data.runtime || {};
-  const sys = data.system || {};
-
-  const pills = [document.createElement("span")];
-  pills[0].className = "readiness-label";
-  pills[0].textContent = "运行体检";
-
-  const tgbSvc = sys.tg_butler_service || state?.service || "unknown";
-  pills.push(
-    makeHealthPill(
-      "TG-Butler 服务",
-      tgbSvc === "active" ? "运行中" : tgbSvc,
-      tgbSvc === "active" ? "ok" : "err"
-    )
+  const label = document.createElement("span");
+  label.className = "readiness-label";
+  label.textContent = "运行体检";
+  const pills = [label];
+  const relevantPills = (payload.health_pills || []).filter(
+    (p) => p.module === "media" || p.label === "TG-Butler 服务"
   );
-
-  const watchIds = runtime.watch_chat_ids || state?.config?.media_download?.watch_chat_ids || [];
-  const matched = runtime.watch_matched || [];
-  const missing = runtime.watch_missing || [];
-  if (!runtime.enabled) {
-    pills.push(makeHealthPill("频道转发监听", "自动下载未开启", "warn"));
-  } else if (!watchIds.length) {
-    pills.push(makeHealthPill("频道转发监听", "未配置频道（仅用机器人）", "ok"));
-  } else if (missing.length) {
+  for (const item of relevantPills) {
     pills.push(
-      makeHealthPill("频道转发监听", `异常 (${matched.length}/${watchIds.length} 命中)`, "err")
-    );
-  } else {
-    pills.push(makeHealthPill("频道转发监听", `正常 (${matched.length}/${watchIds.length})`, "ok"));
-  }
-
-  const mounts = Array.isArray(sys.drive_mounts) ? sys.drive_mounts : [];
-  if (mounts.length) {
-    const okCount = mounts.filter((m) => m.service === "active" && m.mounted).length;
-    pills.push(
-      makeHealthPill(
-        "Google Drive 挂载",
-        okCount === mounts.length ? `已挂载 (${okCount}/${mounts.length})` : `部分异常 (${okCount}/${mounts.length})`,
-        okCount === mounts.length ? "ok" : "warn"
-      )
-    );
-  } else {
-    const edSvc = sys.emby_drive_service || "unknown";
-    const edMounted = Boolean(sys.emby_drive_mounted);
-    pills.push(
-      makeHealthPill(
-        "Google Drive 挂载",
-        edSvc === "active" && edMounted ? "已挂载" : `${zhServiceState(edSvc)}${edMounted ? "" : " / 未挂载"}`,
-        edSvc === "active" && edMounted ? "ok" : "warn"
-      )
+      makeHealthPill(item.label, item.value, item.tone, () => openLogsPage("media", "media_log"))
     );
   }
-
-  const activeSyncs = Array.isArray(sys.drive_sync_active) ? sys.drive_sync_active : [];
-  if (activeSyncs.length) {
-    pills.push(makeHealthPill("云盘同步", `上传中 (${activeSyncs.map((s) => s.name).join("、")})`, "warn"));
-  }
-
-  const embyC = sys.emby_container || {};
-  const embyOk = embyC.status === "running" && (embyC.health === "healthy" || embyC.health === "none");
-  pills.push(
-    makeHealthPill(
-      "Emby 容器",
-      embyC.status
-        ? `${zhServiceState(embyC.status)}${embyC.health && embyC.health !== "none" ? " · " + zhServiceState(embyC.health) : ""}`
-        : "未知",
-      embyOk ? "ok" : "warn"
-    )
-  );
-
-  const inbox = sys.inbox || {};
-  pills.push(
-    makeHealthPill("TG-Emby", `本地 ${inbox.file_count ?? 0} / 云盘 ${inbox.archived_count ?? 0}`, "ok")
-  );
-
-  const activeList = Array.isArray(runtime.active_downloads) ? runtime.active_downloads : [];
-  if (activeList.length) {
-    const first = activeList[0];
-    const spd = Number(first.speed_bps || first.avg_speed_bps || 0);
-    const total = Number(first.total_bytes || 0);
-    const done = Number(first.downloaded_bytes || 0);
-    const pct = total > 0 ? ` ${((done / total) * 100).toFixed(0)}%` : "";
-    pills.push(
-      makeHealthPill("下载任务", `${activeList.length} 个进行中${pct} · ${formatMediaSpeed(spd)}`, "ok")
-    );
-  }
-
   strip.replaceChildren(...pills);
 
   if (warnBox) {
-    if (missing.length) {
-      const details = missing
-        .map((item) => {
-          if (item.found_in && item.found_in.length) {
-            const where = item.found_in
-              .map((f) => `${f.account_name} (${f.account_id}) 下的「${f.title}」`)
-              .join("、");
-            return `${item.id} 不在当前下载账号会话中，但在 ${where} 找到`;
-          }
-          return `${item.id} 不在任何已连接账号的会话列表中（请确认账号已加入该频道并刷新群组列表）`;
-        })
-        .join("；");
-      warnBox.textContent = `⚠️ 转发监听频道未生效：${details}`;
+    const mediaWarnings = (payload.warnings || []).filter((w) => w.module === "media");
+    if (mediaWarnings.length) {
+      warnBox.textContent = `⚠️ ${mediaWarnings.map((w) => w.message).join("；")}`;
       warnBox.hidden = false;
-    } else if (data.system_error) {
-      warnBox.textContent = `⚠️ 宿主机状态检测异常：${data.system_error}`;
+    } else if (payload.system_error) {
+      warnBox.textContent = `⚠️ 宿主机状态检测异常：${payload.system_error}`;
       warnBox.hidden = false;
     } else {
       warnBox.hidden = true;
     }
   }
+}
 
-  renderMediaLogsView();
-
-  if (mediaLogsPollTimer) {
-    clearTimeout(mediaLogsPollTimer);
-    mediaLogsPollTimer = null;
-  }
-  if (currentPage === "media" && Array.isArray(runtime.active_downloads) && runtime.active_downloads.length > 0) {
-    mediaLogsPollTimer = setTimeout(() => {
-      loadMediaLogs().catch(() => {});
-    }, 2500);
+function scheduleRuntimeLogsPoll(payload) {
+  stopRuntimeLogsPoll();
+  if ($("dashboard").hidden) return;
+  const shouldFastPoll = Boolean(payload?.poll_recommended);
+  if (currentPage === "logs") {
+    if (shouldFastPoll || runtimeAutoPoll) {
+      runtimeLogsPollTimer = setTimeout(() => {
+        loadRuntimeLogs({ silent: true }).catch(() => {});
+      }, shouldFastPoll ? 2500 : 5000);
+    }
+  } else if (currentPage === "media" && shouldFastPoll) {
+    runtimeLogsPollTimer = setTimeout(() => {
+      loadMediaHealthSummary().catch(() => {});
+    }, 3000);
   }
 }
 
-for (const tabBtn of document.querySelectorAll("[data-media-tab]")) {
-  tabBtn.addEventListener("click", () => {
-    currentMediaTab = tabBtn.dataset.mediaTab;
-    document.querySelectorAll("[data-media-tab]").forEach((btn) => {
-      btn.classList.toggle("is-active", btn === tabBtn);
-    });
-    renderMediaLogsView();
+async function loadRuntimeLogs({ silent = false } = {}) {
+  const data = await api("runtime/logs");
+  runtimeLogsPayload = data;
+  updateRuntimeNavBadge(data);
+  if (currentPage === "logs") {
+    renderRuntimeLogsCenter();
+  }
+  if (currentPage === "media") {
+    renderMediaCompactStatus(data);
+  }
+  scheduleRuntimeLogsPoll(data);
+  if (!silent) return data;
+  return data;
+}
+
+async function loadMediaHealthSummary() {
+  const data = await api("runtime/logs");
+  runtimeLogsPayload = data;
+  updateRuntimeNavBadge(data);
+  renderMediaCompactStatus(data);
+  scheduleRuntimeLogsPoll(data);
+  return data;
+}
+
+async function refreshRuntimeNavBadge() {
+  const data = await api("runtime/logs");
+  runtimeLogsPayload = data;
+  updateRuntimeNavBadge(data);
+}
+
+// Keep alias for drive-rules callbacks
+const loadMediaLogs = loadMediaHealthSummary;
+
+if ($("refresh-runtime-logs")) {
+  bindButton("refresh-runtime-logs", async () => {
+    await loadRuntimeLogs();
+    toast("全功能运行日志与状态已刷新", "success");
   });
+}
+
+if ($("runtime-auto-poll")) {
+  $("runtime-auto-poll").addEventListener("change", (e) => {
+    runtimeAutoPoll = Boolean(e.target.checked);
+    if (runtimeAutoPoll) {
+      loadRuntimeLogs({ silent: true }).catch(() => {});
+    } else {
+      scheduleRuntimeLogsPoll(runtimeLogsPayload);
+    }
+  });
+}
+
+if ($("runtime-level-filter")) {
+  $("runtime-level-filter").addEventListener("change", (e) => {
+    runtimeLevelFilter = e.target.value || "all";
+    renderRuntimeLogTerminal();
+  });
+}
+
+if ($("runtime-log-search")) {
+  $("runtime-log-search").addEventListener("input", (e) => {
+    runtimeSearchQuery = e.target.value || "";
+    renderRuntimeLogTerminal();
+  });
+}
+
+if ($("clear-runtime-filter")) {
+  $("clear-runtime-filter").addEventListener("click", () => {
+    runtimeLevelFilter = "all";
+    runtimeSearchQuery = "";
+    if ($("runtime-level-filter")) $("runtime-level-filter").value = "all";
+    if ($("runtime-log-search")) $("runtime-log-search").value = "";
+    renderRuntimeLogTerminal();
+  });
+}
+
+if ($("copy-runtime-logs")) {
+  $("copy-runtime-logs").addEventListener("click", () =>
+    copyText($("runtime-log-output")?.textContent || "", "运行日志")
+  );
 }
 
 if ($("refresh-media-logs")) {
   bindButton("refresh-media-logs", async () => {
-    await loadMediaLogs();
-    toast("媒体与 Emby 运行日志已刷新", "success");
+    await loadMediaHealthSummary();
+    toast("媒体运行体检已刷新", "success");
   });
 }
 
-if ($("copy-media-logs")) {
-  $("copy-media-logs").addEventListener("click", () =>
-    copyText($("media-log-output")?.textContent || "", "媒体运行日志")
-  );
+if ($("open-media-logs")) {
+  $("open-media-logs").addEventListener("click", () => openLogsPage("media", "media_log"));
 }
 
 if ($("clear-media-bot")) {

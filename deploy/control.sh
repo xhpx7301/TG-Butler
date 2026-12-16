@@ -42,6 +42,16 @@ def fmt_iso_ts(raw_ts: str) -> str:
         return raw_ts[:19].replace("T", " ")
 
 def zh_systemd_msg(msg: str) -> str:
+    if msg.startswith("Starting tg-butler-web.service"):
+        return "正在启动 TG-Butler 网页后台..."
+    if msg.startswith("Started tg-butler-web.service"):
+        return "TG-Butler 网页后台已启动"
+    if msg.startswith("Stopping tg-butler-web.service"):
+        return "正在停止 TG-Butler 网页后台..."
+    if msg.startswith("Stopped tg-butler-web.service"):
+        return "TG-Butler 网页后台已停止"
+    if msg.startswith("tg-butler-web.service: Deactivated successfully"):
+        return "TG-Butler 网页后台已正常退出"
     if msg.startswith("Starting tg-butler.service"):
         return "正在启动 TG-Butler 任务服务..."
     if msg.startswith("Started tg-butler.service"):
@@ -224,6 +234,7 @@ if cfg.is_file():
         pass
 
 _, tgb_state, _ = out(["/usr/bin/systemctl", "is-active", "tg-butler.service"])
+_, tgb_web_state, _ = out(["/usr/bin/systemctl", "is-active", "tg-butler-web.service"])
 _, ed_state, _ = out(["/usr/bin/systemctl", "is-active", "emby-google-drive.service"])
 rc_mp, _, _ = out(["/usr/bin/mountpoint", "-q", "/srv/emby-drive/TG-Emby"])
 rc_emby, emby_raw, _ = out([
@@ -232,6 +243,16 @@ rc_emby, emby_raw, _ = out([
     "emby-emby-1",
 ])
 emby_status, emby_health = (emby_raw.split("|", 1) + ["unknown"])[:2] if rc_emby == 0 and "|" in emby_raw else ("unknown", "unknown")
+rc_flare, flare_raw, _ = out([
+    "/usr/bin/docker", "inspect", "-f",
+    "{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}",
+    "tg-butler-flaresolverr",
+])
+flare_status, flare_health = (
+    (flare_raw.split("|", 1) + ["none"])[:2]
+    if rc_flare == 0 and "|" in flare_raw
+    else ("not_installed", "none")
+)
 
 inbox_files = []
 file_count = 0
@@ -339,6 +360,7 @@ if not mount_units:
     mount_units = ["emby-google-drive.service"]
 
 _, tgb_journal, _ = out(["/usr/bin/journalctl", "-u", "tg-butler.service", "-n", "60", "--no-pager", "-o", "short-iso"])
+_, tgb_web_journal, _ = out(["/usr/bin/journalctl", "-u", "tg-butler-web.service", "-n", "50", "--no-pager", "-o", "short-iso"])
 j_cmd = ["/usr/bin/journalctl"]
 for u in mount_units:
     j_cmd.extend(["-u", u])
@@ -346,6 +368,10 @@ j_cmd.extend(["-n", "45", "--no-pager", "-o", "short-iso"])
 _, ed_journal, _ = out(j_cmd)
 p_emby = subprocess.run(["/usr/bin/docker", "logs", "--timestamps", "--tail", "40", "emby-emby-1"], capture_output=True, text=True, timeout=8, check=False)
 emby_logs_raw = ((p_emby.stdout or "") + "\n" + (p_emby.stderr or "")).strip()
+flare_logs_raw = ""
+if rc_flare == 0:
+    p_flare = subprocess.run(["/usr/bin/docker", "logs", "--timestamps", "--tail", "40", "tg-butler-flaresolverr"], capture_output=True, text=True, timeout=8, check=False)
+    flare_logs_raw = ((p_flare.stdout or "") + "\n" + (p_flare.stderr or "")).strip()
 
 gdrive_index_path = Path("/opt/tg-butler/data/gdrive-index.json")
 archived_count = 0
@@ -369,11 +395,13 @@ elif legacy_log_path.is_file():
 
 print(json.dumps({
     "tg_butler_service": tgb_state or "unknown",
+    "tg_butler_web_service": tgb_web_state or "unknown",
     "emby_drive_service": ed_state or "unknown",
     "emby_drive_mounted": rc_mp == 0,
     "drive_mounts": drive_mounts,
     "drive_sync_active": drive_sync_active,
     "emby_container": {"status": emby_status, "health": emby_health},
+    "flaresolverr_container": {"status": flare_status, "health": flare_health},
     "inbox": {
         "dir": str(download_dir),
         "exists": download_dir.is_dir(),
@@ -387,8 +415,10 @@ print(json.dumps({
     },
     "logs": {
         "tg_butler_journal": format_journal(tgb_journal),
+        "tg_butler_web_journal": format_journal(tgb_web_journal),
         "emby_drive_journal": format_journal(ed_journal),
         "emby_container_logs": format_docker_logs(emby_logs_raw),
+        "flaresolverr_logs": format_docker_logs(flare_logs_raw) if flare_logs_raw else "",
         "archive_log": format_archive_logs(archive_log_raw),
     },
 }, ensure_ascii=False))

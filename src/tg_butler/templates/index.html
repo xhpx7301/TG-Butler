@@ -79,6 +79,11 @@
             <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
             <span>运行概览</span>
           </button>
+          <button type="button" data-page="logs" class="nav-item">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/><path d="m15 15 2 2 4-4"/></svg>
+            <span>运行日志与状态</span>
+            <span class="nav-badge" id="nav-badge-logs" hidden></span>
+          </button>
         </div>
 
         <div class="nav-group">
@@ -254,6 +259,7 @@
                   <div class="terminal-bar">
                     <span>服务输出 / 日志</span>
                     <div class="terminal-actions">
+                      <button type="button" data-page="logs" class="btn-mini">日志中心</button>
                       <button type="button" id="copy-service-output" class="btn-mini">复制</button>
                       <button type="button" id="close-service-output" class="btn-mini">收起</button>
                     </div>
@@ -292,6 +298,76 @@
               </article>
             </div>
           </div>
+        </section>
+
+        <!-- RUNTIME LOGS & STATUS CENTER -->
+        <section data-section="logs" class="page-section" hidden>
+          <article class="card">
+            <div class="panel-head">
+              <div>
+                <h2>全功能运行状态</h2>
+                <p class="muted">集中监控核心服务、群组监控、定时签到、NodeSeek、日报与 AI、媒体与 Emby、备份及未来新增功能模块的实时健康状态。</p>
+              </div>
+              <div class="panel-controls">
+                <label class="runtime-auto-poll">
+                  <input type="checkbox" id="runtime-auto-poll">
+                  <span>自动刷新</span>
+                </label>
+                <button type="button" id="refresh-runtime-logs" class="btn-secondary btn-sm">刷新日志与状态</button>
+              </div>
+            </div>
+
+            <div id="runtime-health-strip" class="readiness-bar">
+              <span class="readiness-label">运行体检</span>
+              <span class="readiness-pill">加载中…</span>
+            </div>
+
+            <div id="runtime-warnings" class="runtime-warnings-stack" hidden></div>
+
+            <div id="runtime-active-tasks" class="runtime-active-tasks" hidden></div>
+
+            <div id="runtime-modules-grid" class="runtime-modules-grid"></div>
+          </article>
+
+          <article class="card">
+            <div class="panel-head">
+              <div>
+                <h2>运行日志中心</h2>
+                <p class="muted">按功能模块、子视图、日志级别或关键词实时筛选业务事件与底层服务日志（最新在最上方）。</p>
+              </div>
+              <span id="runtime-generated-at" class="cache-pill" hidden></span>
+            </div>
+
+            <div id="runtime-module-tabs" class="segmented runtime-module-tabs" role="tablist" aria-label="按模块查看运行日志">
+              <button type="button" class="is-active" data-runtime-module="all">全部模块</button>
+            </div>
+
+            <div class="runtime-log-toolbar">
+              <div id="runtime-subview-tabs" class="segmented segmented-sm" role="tablist" aria-label="子日志视图" hidden></div>
+              <div class="runtime-log-filters">
+                <select id="runtime-level-filter" aria-label="按日志级别筛选">
+                  <option value="all">全部级别</option>
+                  <option value="warn">警告与错误</option>
+                  <option value="err">仅错误</option>
+                </select>
+                <input id="runtime-log-search" type="search" class="search-input" placeholder="搜索日志关键词…">
+              </div>
+            </div>
+
+            <div class="terminal-wrap">
+              <div class="terminal-bar">
+                <div class="runtime-terminal-meta">
+                  <span id="runtime-log-title">全功能运行日志（最新在最上方）</span>
+                  <span id="runtime-log-count" class="runtime-line-count"></span>
+                </div>
+                <div class="terminal-actions">
+                  <button type="button" id="clear-runtime-filter" class="btn-mini" hidden>清空筛选</button>
+                  <button type="button" id="copy-runtime-logs" class="btn-mini">复制</button>
+                </div>
+              </div>
+              <pre id="runtime-log-output">正在加载运行日志…</pre>
+            </div>
+          </article>
         </section>
 
         <!-- MONITORED GROUPS (MASTER-DETAIL WORKBENCH) -->
@@ -767,11 +843,12 @@
           <article class="card span-2">
             <div class="panel-head">
               <div>
-                <h2>媒体与 Emby 运行日志与状态</h2>
-                <p class="muted">实时查看 TG 视频下载进度、转发监听频道匹配、Google Drive 挂载与 Emby 容器健康状态。</p>
+                <h2>媒体与 Emby 运行状态</h2>
+                <p class="muted">媒体下载进度、Emby 容器、Google Drive 挂载与归档日志已统一收口至侧边栏「运行日志与状态」。</p>
               </div>
               <div class="panel-controls">
-                <button type="button" id="refresh-media-logs" class="btn-secondary btn-sm">刷新日志与状态</button>
+                <button type="button" id="refresh-media-logs" class="btn-ghost btn-sm">刷新体检</button>
+                <button type="button" id="open-media-logs" class="btn-primary btn-sm">查看详细运行日志 →</button>
               </div>
             </div>
 
@@ -781,24 +858,6 @@
             </div>
 
             <div id="media-watch-warning" class="media-warn-banner" hidden></div>
-
-            <div class="media-log-toolbar">
-              <div class="segmented" role="tablist" aria-label="媒体运行日志视图">
-                <button type="button" class="is-active" data-media-tab="tg">TG-Butler 媒体日志</button>
-                <button type="button" data-media-tab="emby">Emby 与 Google Drive</button>
-                <button type="button" data-media-tab="inbox">TG-Emby 文件与归档</button>
-              </div>
-            </div>
-
-            <div class="terminal-wrap">
-              <div class="terminal-bar">
-                <span id="media-log-title">TG-Butler 媒体下载与监听日志</span>
-                <div class="terminal-actions">
-                  <button type="button" id="copy-media-logs" class="btn-mini">复制</button>
-                </div>
-              </div>
-              <pre id="media-log-output">正在加载运行日志…</pre>
-            </div>
           </article>
         </section>
 

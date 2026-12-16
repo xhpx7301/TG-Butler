@@ -29,6 +29,7 @@ from pydantic import (
 
 from tg_butler.config import StrictModel, time_parts
 from tg_butler.menu import atomic_write
+from tg_butler.runtime_log import append_runtime_event
 
 log = logging.getLogger(__name__)
 
@@ -1082,7 +1083,14 @@ class NodeSeekAccounts:
             with self.lock:
                 records = self._records()
                 records[account_id].browser_ready = True
+                account_name = records[account_id].name
                 self._write(records)
+            append_runtime_event(
+                self.path.parent,
+                "nodeseek",
+                "INFO",
+                f"账号「{account_name}」已完成服务器浏览器登录",
+            )
 
     def run(self, account_id: str, *, scheduled: bool = False) -> Attendance | None:
         with self._account_lock(account_id):
@@ -1132,12 +1140,30 @@ class NodeSeekAccounts:
                 if status in {"blocked", "login_required"}:
                     records[account_id].browser_ready = False
                 self._write(records)
+            trigger_label = "定时签到" if scheduled else "手动签到"
+            log_level = (
+                "INFO"
+                if status in COMPLETED
+                else ("WARNING" if status == "blocked" else "ERROR")
+            )
+            append_runtime_event(
+                self.path.parent,
+                "nodeseek",
+                log_level,
+                f"账号「{account.name}」{trigger_label}（{status}）：{message}",
+            )
             if self.on_notify and settings.notify_on != "off":
                 if settings.notify_on == "all" or status not in COMPLETED:
                     try:
                         self.on_notify(account.name, last)
                     except Exception:
                         log.warning("NodeSeek 签到通知发送失败")
+                        append_runtime_event(
+                            self.path.parent,
+                            "nodeseek",
+                            "WARNING",
+                            f"账号「{account.name}」签到完成，但 Telegram 通知发送失败",
+                        )
             return last
 
     def run_due(self) -> None:

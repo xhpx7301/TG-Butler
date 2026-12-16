@@ -19,6 +19,7 @@ import yaml
 from dotenv import dotenv_values
 
 from tg_butler.config import Settings, load_settings
+from tg_butler.runtime_log import append_runtime_event
 
 BACKUP_LIMIT = 100 * 1024 * 1024
 BACKUP_RETENTION = 7
@@ -113,6 +114,15 @@ def create_backup(root: Path, config: Path, *, now: datetime | None = None) -> P
         finally:
             temporary.unlink(missing_ok=True)
     prune_backups(root)
+    size_kb = target.stat().st_size / 1024
+    size_text = f"{size_kb / 1024:.2f} MB" if size_kb >= 1024 else f"{size_kb:.1f} KB"
+    append_runtime_event(
+        data_dir,
+        "backup",
+        "INFO",
+        f"已创建备份 {target.name}（{size_text}）",
+        timezone_name=load_settings(config).timezone,
+    )
     return target
 
 

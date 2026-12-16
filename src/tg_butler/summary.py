@@ -11,6 +11,7 @@ import httpx
 
 from tg_butler.config import Group, Settings
 from tg_butler.notify import Notifier
+from tg_butler.runtime_log import append_runtime_event
 from tg_butler.store import Store
 
 log = logging.getLogger(__name__)
@@ -249,6 +250,16 @@ async def build_digest(
         )
     except Exception as exc:
         log.warning("AI summary failed; using local digest (%s)", type(exc).__name__)
+        append_runtime_event(
+            settings.data_dir,
+            "summary",
+            "WARNING",
+            (
+                f"群组「{group.name or group.id}」AI 摘要生成失败"
+                f"（{type(exc).__name__}），已回退使用本地统计"
+            ),
+            timezone_name=settings.timezone,
+        )
         return fallback + "\nAI 摘要生成失败，本次使用本地统计与摘录。"
 
 
@@ -267,18 +278,44 @@ async def send_daily(
         if not store.claim("summary", name, stamp):
             continue
         try:
+            group_messages = store.messages(group.id, start, end)
             result = await build_digest(
                 settings,
                 group,
                 day,
-                store.messages(group.id, start, end),
+                group_messages,
                 api_key,
             )
             await notifier.send(result)
             store.finish("summary", name, stamp, "sent")
+            engine = (
+                f"AI ({settings.summary.model})"
+                if settings.summary.api_url and group_messages
+                else "本地统计"
+            )
+            append_runtime_event(
+                settings.data_dir,
+                "summary",
+                "INFO",
+                (
+                    f"群组「{group.name or group.id}」每日日报（{stamp}）已发送："
+                    f"{len(group_messages)} 条消息，引擎={engine}"
+                ),
+                timezone_name=settings.timezone,
+            )
         except Exception as exc:
             store.finish("summary", name, stamp, "failed", type(exc).__name__)
             log.error("Daily summary delivery failed for %s (%s)", name, type(exc).__name__)
+            append_runtime_event(
+                settings.data_dir,
+                "summary",
+                "ERROR",
+                (
+                    f"群组「{group.name or group.id}」每日日报（{stamp}）"
+                    f"发送失败：{type(exc).__name__}"
+                ),
+                timezone_name=settings.timezone,
+            )
 
 
 async def send_test_daily(

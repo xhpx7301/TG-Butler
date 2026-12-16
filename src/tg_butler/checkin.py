@@ -10,6 +10,7 @@ from telethon import events
 
 from tg_butler.config import Checkin
 from tg_butler.notify import Notifier
+from tg_butler.runtime_log import append_runtime_event
 from tg_butler.store import Store
 
 log = logging.getLogger(__name__)
@@ -43,6 +44,9 @@ async def run_checkin(
     day = datetime.now(ZoneInfo(timezone)).date().isoformat()
     if not store.claim("checkin", job.name, day):
         return
+    store_path = getattr(store, "path", None)
+    data_dir = store_path.parent if store_path is not None else None
+    target_chat = chat_name or str(job.chat_id)
     loop = asyncio.get_running_loop()
     result = loop.create_future()
     sent = None
@@ -67,6 +71,14 @@ async def run_checkin(
         sent = await client.send_message(job.chat_id, job.command, parse_mode=None)
         store.finish("checkin", job.name, day, "sent", str(sent.id))
         notifier.enqueue(f"📤 {job.name}：签到命令已发送（消息 {sent.id}）。")
+        if data_dir is not None:
+            append_runtime_event(
+                data_dir,
+                "checkin",
+                "INFO",
+                f"定时签到「{job.name}」已发送命令至「{target_chat}」（消息 {sent.id}）",
+                timezone_name=timezone,
+            )
         if not job.responder_id:
             return
         for message in early:
@@ -84,6 +96,20 @@ async def run_checkin(
             "rejected": "❌ 签到失败",
             "timeout": "⏳ 等待超时，结果尚未确认",
         }
+        if data_dir is not None:
+            lvl = (
+                "INFO"
+                if status == "confirmed"
+                else ("WARNING" if status == "timeout" else "ERROR")
+            )
+            short_reply = " ".join(str(reply_text or "").split())[:120]
+            append_runtime_event(
+                data_dir,
+                "checkin",
+                lvl,
+                f"定时签到「{job.name}」结果：{labels[status]}（群组：{target_chat}，回复：{short_reply}）",
+                timezone_name=timezone,
+            )
         notifier.enqueue(
             f"{labels[status]}\n"
             f"任务：{job.name}\n"
@@ -97,6 +123,14 @@ async def run_checkin(
         # 'uncertain' deliberately avoids claiming that nothing was sent.
         status = "uncertain" if sent is None else "error"
         store.finish("checkin", job.name, day, status, type(exc).__name__)
+        if data_dir is not None:
+            append_runtime_event(
+                data_dir,
+                "checkin",
+                "ERROR",
+                f"定时签到「{job.name}」执行异常（{type(exc).__name__}，群组：{target_chat}）",
+                timezone_name=timezone,
+            )
         notifier.enqueue(
             f"⚠️ {job.name}：执行异常（{type(exc).__name__}），"
             "请检查群内记录；为避免重复签到，本日不会自动重发。"

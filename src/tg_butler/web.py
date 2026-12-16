@@ -41,6 +41,8 @@ from tg_butler.nodeseek import (
     flaresolverr_health,
     probe_nodeseek_access,
 )
+from tg_butler.runtime_log import append_runtime_event
+from tg_butler.runtime_status import StatusContext, collect_runtime_overview
 from tg_butler.store import Store
 from tg_butler.summary import check_connection, list_models, send_test_daily
 from tg_butler.web_telegram import TelegramGateway
@@ -360,6 +362,49 @@ def create_app(config: Path, *, control=system_control) -> Flask:
     def revision():
         return hashlib.sha256(config.read_bytes()).hexdigest()
 
+    def log_web_event(module: str, level: str, message: str) -> None:
+        try:
+            settings = load_settings(config)
+            data_dir = settings.data_dir
+            tz_name = settings.timezone
+        except Exception:
+            data_dir = root / "data"
+            tz_name = "Asia/Shanghai"
+        append_runtime_event(data_dir, module, level, message, timezone_name=tz_name)
+
+    def _read_media_lines_zh(data_dir: Path, limit: int = 160) -> list[str]:
+        raw_lines = read_media_log_lines(data_dir, limit=limit)
+        lines = []
+        for ln in reversed(raw_lines):
+            ln = (
+                ln.replace("] [INFO] ", "] [信息] ")
+                .replace("] [WARNING] ", "] [警告] ")
+                .replace("] [ERROR] ", "] [错误] ")
+            )
+            lines.append(ln)
+        return lines
+
+    def _collect_host_status() -> tuple[dict, str]:
+        docker_mode = os.environ.get("TG_BUTLER_CONTROL_MODE") == "supervisor"
+        if docker_mode:
+            logs_dict = {}
+            try:
+                raw_logs = control("logs").strip()
+                if raw_logs:
+                    logs_dict["tg_butler_journal"] = "\n".join(reversed(raw_logs.splitlines()))
+            except Exception:
+                pass
+            return {"tg_butler_service": control("status").strip(), "logs": logs_dict}, ""
+        try:
+            raw = control("media-status").strip()
+            if raw:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    return parsed, ""
+        except Exception as exc:
+            return {}, str(exc)
+        return {}, ""
+
     def apply_saved_changes() -> str:
         """Reload saved settings without starting a deliberately stopped service."""
         if control("status").strip() != "active":
@@ -438,7 +483,9 @@ def create_app(config: Path, *, control=system_control) -> Flask:
                 raise ValueError("网页不能修改数据目录")
             save_settings(config, new, locked=True)
         configure_backup_job(read_schedule(root))
-        return jsonify(message="配置已保存。" + apply_saved_changes())
+        result_msg = apply_saved_changes()
+        log_web_event("core", "INFO", "网页后台已保存配置并触发同步")
+        return jsonify(message="配置已保存。" + result_msg)
 
     @app.post("/api/credentials/<section>")
     @protected
@@ -472,6 +519,15 @@ def create_app(config: Path, *, control=system_control) -> Flask:
             gateway.clear_cache()
         elif section == "ai":
             clear_ai_cache()
+        section_names = {
+            "application": "Telegram 应用凭据",
+            "notification": "通知机器人凭据",
+            "monitor": "关注-日报机器人凭据",
+            "report": "自定义机器人凭据",
+            "media": "专属媒体机器人凭据",
+            "ai": "AI 服务密钥",
+        }
+        log_web_event("core", "INFO", f"已更新{section_names.get(section, section)}")
         return jsonify(message="凭据已保存。" + apply_saved_changes() + "密钥不会回传至浏览器。")
 
     @app.post("/api/service/<action>")
@@ -479,7 +535,11 @@ def create_app(config: Path, *, control=system_control) -> Flask:
     def service(action):
         if action not in {"start", "stop", "restart", "logs"}:
             raise ValueError("无效服务操作")
-        return jsonify(message=control(action) or "服务操作已提交，请查看服务状态与日志。")
+        output = control(action)
+        if action in {"start", "stop", "restart"}:
+            action_zh = {"start": "启动", "stop": "停止", "restart": "重启"}[action]
+            log_web_event("core", "INFO", f"网页后台执行了任务服务{action_zh}操作")
+        return jsonify(message=output or "服务操作已提交，请查看服务状态与日志。")
 
     @app.get("/api/nodeseek")
     @protected
@@ -572,7 +632,14 @@ def create_app(config: Path, *, control=system_control) -> Flask:
         if not isinstance(body, dict):
             raise ValueError("请求格式无效")
         url = str(body.get("url") or nodeseek.get_settings().flaresolverr.url)
-        return jsonify(flaresolverr_health(url))
+        result = flaresolverr_health(url)
+        flare_status = "正常" if result.get("ok") else "异常"
+        log_web_event(
+            "nodeseek",
+            "INFO" if result.get("ok") else "WARNING",
+            f"FlareSolverr 连接测试：{flare_status}（{result.get('message', '')}）",
+        )
+        return jsonify(result)
 
     @app.post("/api/nodeseek/probe")
     @protected
@@ -590,14 +657,19 @@ def create_app(config: Path, *, control=system_control) -> Flask:
             if isinstance(raw_settings, dict)
             else nodeseek.get_settings()
         )
-        return jsonify(
-            probe_nodeseek_access(
-                parsed,
-                mode=mode or parsed.mode,
-                target=target,
-                lock_dir=root / "data",
-            )
+        probe_mode = mode or parsed.mode
+        result = probe_nodeseek_access(
+            parsed,
+            mode=probe_mode,
+            target=target,
+            lock_dir=root / "data",
         )
+        log_web_event(
+            "nodeseek",
+            "INFO" if result.get("ok") else "WARNING",
+            f"访问测试（模式={probe_mode}，目标={target}）：{result.get('message', '')}",
+        )
+        return jsonify(result)
 
     @app.post("/api/nodeseek/accounts", defaults={"account_id": None})
     @app.post("/api/nodeseek/accounts/<account_id>")
@@ -628,28 +700,67 @@ def create_app(config: Path, *, control=system_control) -> Flask:
         )
         return jsonify(**result.model_dump(mode="json"), skipped_duplicate=skipped_duplicate)
 
+    @app.get("/api/runtime/logs")
+    @protected
+    def runtime_logs():
+        from tg_butler.backup import list_backups, next_backup, read_schedule
+
+        with configuration_lock(config):
+            settings = load_settings(config)
+            values = dotenv_values(root / ".env")
+        configured = {
+            key: bool(values.get(key)) and not str(values[key]).startswith("replace_with_")
+            for key in SECRET_FIELDS
+        }
+        for role in ("MONITOR", "REPORT"):
+            if not configured[f"TG_{role}_BOT_TOKEN"]:
+                configured[f"TG_{role}_BOT_TOKEN"] = configured["TG_BOT_TOKEN"]
+        accounts_auth = {
+            account.id: (
+                settings.data_dir / "user.session"
+                if account.id == "default"
+                else settings.data_dir / "accounts" / f"{account.id}.session"
+            ).is_file()
+            for account in settings.accounts
+        }
+        store = Store(settings.data_dir / "butler.sqlite3")
+        try:
+            runs = store.runs()
+        finally:
+            store.close()
+        service_state = control("status").strip()
+        system_status, system_error = _collect_host_status()
+        media_runtime = read_media_runtime(settings.data_dir)
+        media_lines = _read_media_lines_zh(settings.data_dir, limit=160)
+        ctx = StatusContext(
+            root=root,
+            config_path=config,
+            settings=settings,
+            configured_secrets=configured,
+            service_state=service_state,
+            accounts_auth=accounts_auth,
+            runs=runs,
+            nodeseek_accounts=nodeseek.list(),
+            nodeseek_settings=nodeseek.get_settings().model_dump(mode="json"),
+            nodeseek_env=browser_environment_status(),
+            media_runtime=media_runtime,
+            media_log_lines=media_lines,
+            system_status=system_status,
+            system_error=system_error,
+            backup_schedule=read_schedule(root),
+            backup_items=list_backups(root),
+            backup_next=next_backup(root, settings.timezone),
+            docker_mode=os.environ.get("TG_BUTLER_CONTROL_MODE") == "supervisor",
+        )
+        return jsonify(collect_runtime_overview(ctx))
+
     @app.get("/api/media/logs")
     @protected
     def media_logs():
         settings = load_settings(config)
         runtime = read_media_runtime(settings.data_dir)
-        raw_lines = read_media_log_lines(settings.data_dir, limit=160)
-        lines = []
-        for ln in reversed(raw_lines):
-            ln = (
-                ln.replace("] [INFO] ", "] [信息] ")
-                .replace("] [WARNING] ", "] [警告] ")
-                .replace("] [ERROR] ", "] [错误] ")
-            )
-            lines.append(ln)
-        system = {}
-        system_error = ""
-        try:
-            raw = control("media-status").strip()
-            if raw:
-                system = json.loads(raw)
-        except Exception as exc:
-            system_error = str(exc)
+        lines = _read_media_lines_zh(settings.data_dir, limit=160)
+        system, system_error = _collect_host_status()
         return jsonify(
             runtime=runtime,
             media_log="\n".join(lines),
@@ -675,6 +786,8 @@ def create_app(config: Path, *, control=system_control) -> Flask:
             raise ValueError("请求格式无效，缺少 rules 列表")
         raw = _control_call("drive-rules-save", json.dumps(body, ensure_ascii=False)).strip()
         data = json.loads(raw) if raw else {"rules": [], "message": "已保存"}
+        rule_count = len(data.get("rules", []))
+        log_web_event("media", "INFO", f"已更新 Google Drive 同步规则（共 {rule_count} 条）")
         return jsonify(rules=data.get("rules", []), message=data.get("message", "已保存"))
 
     @app.post("/api/media/drive-rules/run")
@@ -688,6 +801,7 @@ def create_app(config: Path, *, control=system_control) -> Flask:
             "drive-rules-run", json.dumps({"rule_id": rid}, ensure_ascii=False)
         ).strip()
         data = json.loads(raw) if raw else {"message": "已触发后台同步"}
+        log_web_event("media", "INFO", f"手动触发 Google Drive 规则同步：{rid}")
         return jsonify(message=data.get("message", "已触发后台同步"))
 
     @app.post("/api/update")
@@ -700,6 +814,7 @@ def create_app(config: Path, *, control=system_control) -> Flask:
                     "docker compose up -d --build；或输入 bu 选择 6. 更新项目。"
                 )
             )
+        log_web_event("core", "INFO", "网页后台已触发项目版本更新")
         return jsonify(
             message=control("update")
             or "更新已开始，网页会短暂断开；完成后请刷新页面确认版本和服务状态。"
@@ -748,6 +863,7 @@ def create_app(config: Path, *, control=system_control) -> Flask:
         if not removed:
             return jsonify(message="当前备份均在 7 天保留策略内，无需清理。", removed=0, freed=0)
         mb = freed / (1024 * 1024)
+        log_web_event("backup", "INFO", f"已清理 {removed} 份过期备份，释放 {mb:.1f} MB 空间")
         return jsonify(
             message=f"已清理 {removed} 份过期或异常备份，释放 {mb:.1f} MB 空间。",
             removed=removed,
@@ -764,6 +880,7 @@ def create_app(config: Path, *, control=system_control) -> Flask:
             delete_backup(root, name)
         except FileNotFoundError:
             return jsonify(error="备份文件不存在"), 404
+        log_web_event("backup", "INFO", f"已手动删除备份文件：{name}")
         return jsonify(message=f"已删除备份：{name}")
 
     @app.get("/api/backups/<name>")
@@ -818,6 +935,7 @@ def create_app(config: Path, *, control=system_control) -> Flask:
         configure_backup_job(read_schedule(root))
         gateway.clear_cache()
         clear_ai_cache()
+        log_web_event("backup", "INFO", f"已导入并恢复备份：{upload.filename}")
         return jsonify(message="备份已导入并恢复。恢复后的监控服务已重新启动，请刷新页面。")
 
     def ai_request_values(body: dict, *, require_model: bool = True) -> tuple[str, str, str]:
@@ -871,6 +989,7 @@ def create_app(config: Path, *, control=system_control) -> Flask:
 
         api_url, model, api_key = ai_request_values(request.get_json() or {})
         answer = asyncio.run(check_connection(api_url, model, api_key))
+        log_web_event("summary", "INFO", f"AI 连接测试成功（模型：{model}）")
         return jsonify(message=f"连接正常，模型已返回：{answer}")
 
     @app.post("/api/telegram/<action>")
@@ -926,7 +1045,11 @@ def create_app(config: Path, *, control=system_control) -> Flask:
     @app.post("/api/checkin-test")
     @protected
     def checkin_test():
-        result = gateway.execute("checkin-test", request.get_json() or {}, session["revision"])
+        payload = request.get_json() or {}
+        result = gateway.execute("checkin-test", payload, session["revision"])
+        job_name = str(payload.get("name") or payload.get("chat_id") or "测试任务")
+        msg_detail = result.get("message", "已完成")
+        log_web_event("checkin", "INFO", f"手动测试签到「{job_name}」：{msg_detail}")
         return jsonify(result)
 
     @app.post("/api/notify-test")
@@ -1056,6 +1179,9 @@ def create_app(config: Path, *, control=system_control) -> Flask:
         day, count = asyncio.run(send())
         if not count:
             raise ValueError("没有启用日报的群组，请先在群组设置中开启“参与每日日报”。")
+        log_web_event(
+            "summary", "INFO", f"已手动发送测试日报（日期：{day.isoformat()}，共 {count} 份）"
+        )
         return jsonify(message=f"测试日报已发送：{day.isoformat()}，共 {count} 份。")
 
     return app

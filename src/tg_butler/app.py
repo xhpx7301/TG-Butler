@@ -29,6 +29,7 @@ from tg_butler.media_bot import MediaBot
 from tg_butler.media_download import MediaDownloader
 from tg_butler.media_log import append_media_log, write_media_runtime
 from tg_butler.notify import Notifier
+from tg_butler.runtime_log import append_runtime_event
 from tg_butler.store import Store
 from tg_butler.summary import message_link, send_daily
 
@@ -235,6 +236,14 @@ async def run(
                 # are routed to the custom bot only when a rule matches.
                 if group.notify_all or (watched and not group.report_filter_enabled):
                     monitor_notifier.enqueue(alert, parse_mode="HTML")
+                    kind_txt = "关注用户预警" if watched else "全群新消息提醒"
+                    append_runtime_event(
+                        settings.data_dir,
+                        "core",
+                        "INFO",
+                        f"群组「{group.name or group.id}」触发{kind_txt}（发言人：{sender_name}）",
+                        timezone_name=settings.timezone,
+                    )
                 if (
                     watched
                     and group.report_filter_enabled
@@ -257,8 +266,25 @@ async def run(
                             event.id,
                             parse_mode="HTML",
                         )
-        except Exception:
+                    append_runtime_event(
+                        settings.data_dir,
+                        "core",
+                        "INFO",
+                        (
+                            f"群组「{group.name or group.id}」命中筛选转发规则"
+                            f"（发言人：{sender_name}）"
+                        ),
+                        timezone_name=settings.timezone,
+                    )
+        except Exception as exc:
             log.exception("Message processing failed for chat %s", event.chat_id)
+            append_runtime_event(
+                settings.data_dir,
+                "core",
+                "ERROR",
+                f"群组 {event.chat_id} 消息处理异常：{type(exc).__name__}",
+                timezone_name=settings.timezone,
+            )
 
     async def daily():
         now = datetime.now(zone)
@@ -482,8 +508,30 @@ async def run(
             sum(job.enabled for job in settings.checkins),
             settings.timezone,
         )
+        summary_state = (
+            f"已开启({settings.summary.at})" if settings.summary.enabled else "未开启"
+        )
+        append_runtime_event(
+            settings.data_dir,
+            "core",
+            "INFO",
+            (
+                f"任务服务已启动：连接账号 {len(clients)} 个，监控群组 "
+                f"{sum(group.enabled for group in settings.groups)} 个，定时签到 "
+                f"{sum(job.enabled for job in settings.checkins)} 个，"
+                f"每日日报{summary_state}，时区 {settings.timezone}"
+            ),
+            timezone_name=settings.timezone,
+        )
         await asyncio.gather(*(client.run_until_disconnected() for client in clients.values()))
     finally:
+        append_runtime_event(
+            settings.data_dir,
+            "core",
+            "INFO",
+            "任务服务正在停止并清理连接",
+            timezone_name=settings.timezone,
+        )
         if menu is not None:
             await menu.close()
         if menu_task is not None:

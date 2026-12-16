@@ -10,6 +10,8 @@ from pathlib import Path
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from tg_butler.runtime_log import append_runtime_event
+
 MAX_LOG_BYTES = 512 * 1024
 BACKUP_COUNT = 3
 _LOCK = threading.Lock()
@@ -112,6 +114,7 @@ def append_media_log(
             counters[counter] = int(counters.get(counter, 0)) + 1
         runtime["last_event"] = {"time": ts, "level": lvl, "message": clean_msg}
         _write_json_atomic(media_runtime_path(data_dir), runtime)
+    append_runtime_event(data_dir, "media", lvl, clean_msg, timezone_name=timezone_name)
 
 
 def read_media_log_lines(data_dir: Path, limit: int = 160) -> list[str]:
