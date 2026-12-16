@@ -704,7 +704,7 @@ def _collect_summary(ctx: StatusContext) -> dict:
     }
 
 
-def _build_media_tg_view(runtime: dict, media_log_text: str, tg_journal: str) -> str:
+def _build_media_tg_view(runtime: dict, media_log_text: str) -> str:
     lines: list[str] = []
     if runtime.get("started_at"):
         lines.append(
@@ -760,81 +760,22 @@ def _build_media_tg_view(runtime: dict, media_log_text: str, tg_journal: str) ->
             lines.append("[当前下载] 空闲（当前无正在下载的视频）")
         lines.append("")
     if media_log_text:
-        lines.extend(["=== 媒体业务日志（最新在上方 · media.log） ===", media_log_text, ""])
-    if tg_journal:
-        lines.extend(["=== 任务服务系统日志（最新在上方 · tg-butler.service） ===", tg_journal])
-    return "\n".join(lines).strip() or "暂无媒体运行日志。"
+        lines.extend(["=== 媒体业务日志（最新在上方 · media.log） ===", media_log_text])
+    return "\n".join(lines).strip() or "暂无媒体下载日志。"
 
 
-def _build_emby_drive_view(sys_info: dict) -> str:
-    logs = sys_info.get("logs") or {}
-    lines: list[str] = []
-    mounts = sys_info.get("drive_mounts") or []
-    if mounts:
-        for m in mounts:
-            lib_part = f" | 媒体库={m['library_name']}" if m.get("library_name") else ""
-            svc_zh = zh_service_state(m.get("service"))
-            mp_zh = "已挂载" if m.get("mounted") else "未挂载"
-            lines.append(
-                f"[Google Drive 挂载 · {m.get('name', '-')}] 服务={svc_zh} | "
-                f"{m.get('mount_path', '-')}={mp_zh}{lib_part}"
-            )
-    else:
-        svc_zh = zh_service_state(sys_info.get("emby_drive_service"))
-        mp_zh = "已挂载" if sys_info.get("emby_drive_mounted") else "未挂载"
-        lines.append(
-            f"[Google Drive 挂载] 服务状态={svc_zh} | "
-            f"挂载点(/srv/emby-drive/TG-Emby)={mp_zh}"
-        )
-    emby_c = sys_info.get("emby_container") or {}
-    lines.append(
-        f"[Emby 媒体容器] 运行状态={zh_service_state(emby_c.get('status'))} | "
-        f"健康状态={zh_service_state(emby_c.get('health'))}"
-    )
-    active_syncs = sys_info.get("drive_sync_active") or []
-    if active_syncs:
-        for s in active_syncs:
-            since_part = f"自 {s['since']} · " if s.get("since") else ""
-            src_to_dst = f"{s.get('src_dir', '')} -> {s.get('dest', '')}"
-            prog = s.get("progress") or "后台上传中..."
-            lines.append(
-                f"[云盘正在同步] {s.get('name', '-')}：{src_to_dst} ({since_part}{prog})"
-            )
-    else:
-        lines.append("[云盘多目录同步] 当前空闲（按规则间隔自动巡检）")
-    lines.append("")
-    if logs.get("archive_log"):
-        recent_sync = "\n".join(str(logs["archive_log"]).splitlines()[:12])
-        lines.extend(["=== Google Drive 同步最近记录（最新在上方） ===", recent_sync, ""])
-    if logs.get("emby_container_logs"):
-        lines.extend(
-            ["=== Emby 容器运行日志（最新在上方） ===", str(logs["emby_container_logs"]), ""]
-        )
-    if logs.get("emby_drive_journal"):
-        lines.extend(
-            ["=== Google Drive 挂载服务日志（最新在上方） ===", str(logs["emby_drive_journal"])]
-        )
-    return "\n".join(lines).strip() or "暂无 Emby 与挂载日志。"
-
-
-def _build_tg_emby_files_view(sys_info: dict) -> str:
-    logs = sys_info.get("logs") or {}
+def _build_local_inbox_view(sys_info: dict) -> str:
     inbox = sys_info.get("inbox") or {}
-    lines: list[str] = []
-    for s in sys_info.get("drive_sync_active") or []:
-        since_part = f"自 {s['since']} · " if s.get("since") else ""
-        lines.append(
-            f"[正在上传] {s.get('name', '-')}：{s.get('src_dir', '')} -> {s.get('dest', '')} "
-            f"({since_part}{s.get('progress') or '后台上传中...'})"
-        )
     local_sz = format_bytes(inbox.get("total_bytes"))
     arch_sz = format_bytes(inbox.get("archived_bytes"))
-    lines.append(
-        f"[本地与云盘] {inbox.get('dir') or '/Aurora/TG-Emby'} | "
-        f"本地文件={inbox.get('file_count', 0)} 个 ({local_sz}) | "
-        f"云盘已备份={inbox.get('archived_count', 0)} 个 ({arch_sz})"
-    )
-    lines.append("")
+    lines = [
+        (
+            f"[本地目录] {inbox.get('dir') or '/Aurora/TG-Emby'} | "
+            f"本地文件={inbox.get('file_count', 0)} 个 ({local_sz}) | "
+            f"云盘已备份={inbox.get('archived_count', 0)} 个 ({arch_sz})"
+        ),
+        "",
+    ]
     files = inbox.get("files") or []
     if files:
         lines.append("=== 本地 TG-Emby 文件列表（最新修改在上方） ===")
@@ -843,17 +784,106 @@ def _build_tg_emby_files_view(sys_info: dict) -> str:
             lines.append(f"{f.get('mtime', '-')}  {sz_col}  {f.get('name', '-')}")
     else:
         lines.append("（当前目录为空）")
-    lines.append("")
-    lines.append("=== Google Drive 多目录同步日志（最新在上方 · /var/log/drive-sync.log） ===")
-    lines.append(str(logs.get("archive_log") or "（暂无同步日志记录）"))
     return "\n".join(lines)
 
 
-@register_status_module("media", "媒体与 Emby", order=50, target_page="media")
+def _build_emby_view(sys_info: dict) -> str:
+    logs = sys_info.get("logs") or {}
+    emby_c = sys_info.get("emby_container") or {}
+    lines = [
+        (
+            f"[Emby 媒体容器] 运行状态={zh_service_state(emby_c.get('status'))} | "
+            f"健康状态={zh_service_state(emby_c.get('health'))}"
+        )
+    ]
+    emby_libs = [m for m in (sys_info.get("drive_mounts") or []) if m.get("library_name")]
+    if emby_libs:
+        lib_parts = [
+            f"{m.get('library_name')}({'已挂载' if m.get('mounted') else '未挂载'})"
+            for m in emby_libs
+        ]
+        lines.append(f"[关联云盘媒体库] {' | '.join(lib_parts)}")
+    lines.append("")
+    if logs.get("emby_container_logs"):
+        lines.extend(
+            [
+                "=== Emby 容器运行日志（最新在上方 · emby-emby-1） ===",
+                str(logs["emby_container_logs"]),
+            ]
+        )
+    else:
+        lines.append("（暂无 Emby 容器运行日志）")
+    return "\n".join(lines).strip()
+
+
+def _build_gdrive_sync_view(sys_info: dict) -> str:
+    logs = sys_info.get("logs") or {}
+    inbox = sys_info.get("inbox") or {}
+    lines: list[str] = []
+    mounts = sys_info.get("drive_mounts") or []
+    if mounts:
+        for m in mounts:
+            lib_part = f" | 媒体库={m['library_name']}" if m.get("library_name") else ""
+            svc_zh = zh_service_state(m.get("service"))
+            mp_zh = "已挂载" if m.get("mounted") else "未挂载"
+            lines.append(
+                f"[挂载 · {m.get('name', '-')}] 服务={svc_zh} | "
+                f"{m.get('mount_path', '-')}={mp_zh}{lib_part}"
+            )
+    elif sys_info:
+        svc_zh = zh_service_state(sys_info.get("emby_drive_service"))
+        mp_zh = "已挂载" if sys_info.get("emby_drive_mounted") else "未挂载"
+        lines.append(
+            f"[挂载] 服务状态={svc_zh} | 挂载点(/srv/emby-drive/TG-Emby)={mp_zh}"
+        )
+    active_syncs = sys_info.get("drive_sync_active") or []
+    if active_syncs:
+        for s in active_syncs:
+            since_part = f"自 {s['since']} · " if s.get("since") else ""
+            src_to_dst = f"{s.get('src_dir', '')} -> {s.get('dest', '')}"
+            prog = s.get("progress") or "后台上传中..."
+            lines.append(f"[正在同步] {s.get('name', '-')}：{src_to_dst} ({since_part}{prog})")
+    else:
+        lines.append("[多目录同步] 当前空闲（按规则间隔自动巡检）")
+    if inbox:
+        local_sz = format_bytes(inbox.get("total_bytes"))
+        arch_sz = format_bytes(inbox.get("archived_bytes"))
+        lines.append(
+            f"[TG-Emby 归档] 本地={inbox.get('file_count', 0)} 个 ({local_sz}) | "
+            f"云盘已备份={inbox.get('archived_count', 0)} 个 ({arch_sz})"
+        )
+    lines.append("")
+    lines.append("=== Google Drive 多目录同步日志（最新在上方 · /var/log/drive-sync.log） ===")
+    lines.append(str(logs.get("archive_log") or "（暂无同步日志记录）"))
+    return "\n".join(lines).strip()
+
+
+def _build_gdrive_mount_view(sys_info: dict) -> str:
+    logs = sys_info.get("logs") or {}
+    lines: list[str] = []
+    mounts = sys_info.get("drive_mounts") or []
+    if mounts:
+        for m in mounts:
+            svc_zh = zh_service_state(m.get("service"))
+            mp_zh = "已挂载" if m.get("mounted") else "未挂载"
+            lines.append(
+                f"[{m.get('unit', '-')}] {m.get('name', '-')} | "
+                f"服务={svc_zh} | {m.get('mount_path', '-')}={mp_zh}"
+            )
+        lines.append("")
+    if logs.get("emby_drive_journal"):
+        lines.extend(
+            ["=== Google Drive 挂载服务日志（最新在上方） ===", str(logs["emby_drive_journal"])]
+        )
+    else:
+        lines.append("（暂无挂载服务日志记录）")
+    return "\n".join(lines).strip()
+
+
+@register_status_module("media", "媒体下载", order=50, target_page="media")
 def _collect_media(ctx: StatusContext) -> dict:
     runtime = ctx.media_runtime or {}
     sys_info = ctx.system_status or {}
-    logs = sys_info.get("logs") or {}
     media_cfg = ctx.settings.media_download
 
     enabled = bool(runtime.get("enabled", media_cfg.enabled))
@@ -900,78 +930,11 @@ def _collect_media(ctx: StatusContext) -> dict:
     )
     metrics.append({"label": "转发监听", "value": watch_text, "tone": watch_tone})
 
-    mounts = sys_info.get("drive_mounts") or []
-    mount_ok_all = True
-    if mounts:
-        ok_count = sum(1 for m in mounts if m.get("service") == "active" and m.get("mounted"))
-        mount_ok_all = ok_count == len(mounts)
-        mount_text = (
-            f"已挂载 ({ok_count}/{len(mounts)})"
-            if mount_ok_all
-            else f"部分异常 ({ok_count}/{len(mounts)})"
-        )
-        mount_tone = "ok" if mount_ok_all else "warn"
-        if not mount_ok_all:
-            bad = [
-                m.get("name") or m.get("mount_path")
-                for m in mounts
-                if not (m.get("service") == "active" and m.get("mounted"))
-            ]
-            warnings.append(
-                {"level": "warn", "message": f"Google Drive 挂载异常：{', '.join(bad)}"}
-            )
-        health_pills.append(
-            {
-                "module": "media",
-                "label": "Google Drive 挂载",
-                "value": mount_text,
-                "tone": mount_tone,
-            }
-        )
-        metrics.append({"label": "云盘挂载", "value": mount_text, "tone": mount_tone})
-    elif sys_info:
-        ed_svc = str(sys_info.get("emby_drive_service") or "unknown")
-        ed_mounted = bool(sys_info.get("emby_drive_mounted"))
-        mount_ok_all = ed_svc == "active" and ed_mounted
-        mount_text = (
-            "已挂载"
-            if mount_ok_all
-            else f"{zh_service_state(ed_svc)}{'' if ed_mounted else ' / 未挂载'}"
-        )
-        mount_tone = "ok" if mount_ok_all else "warn"
-        health_pills.append(
-            {
-                "module": "media",
-                "label": "Google Drive 挂载",
-                "value": mount_text,
-                "tone": mount_tone,
-            }
-        )
-        metrics.append({"label": "云盘挂载", "value": mount_text, "tone": mount_tone})
-
-    emby_c = sys_info.get("emby_container") or {}
-    emby_status = str(emby_c.get("status") or "")
-    emby_health = str(emby_c.get("health") or "")
-    emby_ok = emby_status == "running" and emby_health in {"healthy", "none", ""}
-    if emby_status and emby_status != "unknown":
-        emby_text = zh_service_state(emby_status) + (
-            f" · {zh_service_state(emby_health)}" if emby_health and emby_health != "none" else ""
-        )
-        emby_tone = "ok" if emby_ok else "warn"
-        if not emby_ok:
-            warnings.append({"level": "warn", "message": f"Emby 容器状态异常：{emby_text}"})
-        health_pills.append(
-            {"module": "media", "label": "Emby 容器", "value": emby_text, "tone": emby_tone}
-        )
-        metrics.append({"label": "Emby 容器", "value": emby_text, "tone": emby_tone})
-
     inbox = sys_info.get("inbox") or {}
     if inbox:
-        inbox_text = f"本地 {inbox.get('file_count', 0)} / 云盘 {inbox.get('archived_count', 0)}"
-        health_pills.append(
-            {"module": "media", "label": "TG-Emby", "value": inbox_text, "tone": "ok"}
-        )
-        metrics.append({"label": "TG-Emby", "value": inbox_text, "tone": "ok"})
+        local_cnt = inbox.get("file_count", 0)
+        local_sz = format_bytes(inbox.get("total_bytes"))
+        metrics.append({"label": "本地暂存", "value": f"{local_cnt} 个 ({local_sz})", "tone": "ok"})
 
     active_tasks: list[dict] = []
     active_downloads = runtime.get("active_downloads") or []
@@ -1015,24 +978,6 @@ def _collect_media(ctx: StatusContext) -> dict:
                 }
             )
 
-    active_syncs = sys_info.get("drive_sync_active") or []
-    if active_syncs:
-        names = "、".join(str(s.get("name") or s.get("id") or "-") for s in active_syncs)
-        health_pills.append(
-            {"module": "media", "label": "云盘同步", "value": f"上传中 ({names})", "tone": "warn"}
-        )
-        for s in active_syncs:
-            prog = s.get("progress") or "后台上传中..."
-            active_tasks.append(
-                {
-                    "module": "media",
-                    "kind": "drive_sync",
-                    "title": f"云盘同步：{s.get('name') or s.get('id') or '-'}",
-                    "detail": f"{s.get('src_dir', '')} → {s.get('dest', '')} · {prog}",
-                    "progress_pct": None,
-                }
-            )
-
     if any(w["level"] == "err" for w in warnings):
         status, status_label = "err", "存在异常"
     elif warnings:
@@ -1046,39 +991,229 @@ def _collect_media(ctx: StatusContext) -> dict:
     summary_parts = [f"监听 {watch_text}"]
     if active_downloads:
         summary_parts.append(f"下载中 {len(active_downloads)}")
-    if inbox:
+    else:
         summary_parts.append(
-            f"本地 {inbox.get('file_count', 0)} / 云盘 {inbox.get('archived_count', 0)}"
+            f"已下载 {counters.get('downloaded', 0)} · 失败 {counters.get('error', 0)}"
         )
-    elif counters:
-        summary_parts.append(f"已下载 {counters.get('downloaded', 0)}")
 
     media_log_text = "\n".join(ctx.media_log_lines)
     extra_views = [
         {
             "id": "media_log",
-            "label": "TG-Butler 媒体日志",
+            "label": "媒体下载日志",
             "title": "TG-Butler 媒体下载与监听日志（最新在最上方）",
-            "content": _build_media_tg_view(
-                runtime, media_log_text, str(logs.get("tg_butler_journal") or "")
-            ),
-        },
-        {
-            "id": "emby_drive",
-            "label": "Emby 与 Google Drive",
-            "title": "Emby 容器、Google Drive 挂载与云盘同步状态（最新在最上方）",
-            "content": _build_emby_drive_view(sys_info),
+            "content": _build_media_tg_view(runtime, media_log_text),
         },
         {
             "id": "tg_emby_files",
-            "label": "TG-Emby 文件与归档",
-            "title": "TG-Emby 文件与 Google Drive 归档日志（最新在最上方）",
-            "content": _build_tg_emby_files_view(sys_info),
+            "label": "本地 TG-Emby 文件",
+            "title": "本地 TG-Emby 暂存文件列表（最新修改在上方）",
+            "content": _build_local_inbox_view(sys_info),
         },
     ]
 
     return {
         "enabled": enabled,
+        "status": status,
+        "status_label": status_label,
+        "summary": " · ".join(summary_parts),
+        "metrics": metrics,
+        "health_pills": health_pills,
+        "warnings": warnings,
+        "active_tasks": active_tasks,
+        "summary_lines": [],
+        "extra_views": extra_views,
+    }
+
+
+@register_status_module("emby", "Emby", order=54, target_page="media")
+def _collect_emby(ctx: StatusContext) -> dict:
+    sys_info = ctx.system_status or {}
+    emby_c = sys_info.get("emby_container") or {}
+    emby_status = str(emby_c.get("status") or "")
+    emby_health = str(emby_c.get("health") or "")
+    has_emby = bool(emby_status and emby_status != "unknown")
+    emby_ok = emby_status == "running" and emby_health in {"healthy", "none", ""}
+
+    warnings: list[dict] = []
+    health_pills: list[dict] = []
+    metrics: list[dict] = []
+
+    if has_emby:
+        emby_text = zh_service_state(emby_status) + (
+            f" · {zh_service_state(emby_health)}" if emby_health and emby_health != "none" else ""
+        )
+        emby_tone = "ok" if emby_ok else "warn"
+        if not emby_ok:
+            warnings.append({"level": "warn", "message": f"Emby 容器状态异常：{emby_text}"})
+        health_pills.append(
+            {"module": "emby", "label": "Emby 容器", "value": emby_text, "tone": emby_tone}
+        )
+        metrics.append({"label": "容器状态", "value": emby_text, "tone": emby_tone})
+        status = "ok" if emby_ok else "warn"
+        status_label = "运行中" if emby_ok else "异常"
+        summary = f"Emby 容器 {emby_text}"
+    else:
+        status, status_label = "off", "未检测"
+        summary = "当前环境未检测到 Emby 容器"
+        metrics.append({"label": "容器状态", "value": "未检测", "tone": "neutral"})
+
+    emby_libs = [m for m in (sys_info.get("drive_mounts") or []) if m.get("library_name")]
+    if emby_libs:
+        mounted_libs = sum(1 for m in emby_libs if m.get("mounted"))
+        metrics.append(
+            {
+                "label": "云盘媒体库",
+                "value": f"{mounted_libs}/{len(emby_libs)} 就绪",
+                "tone": "ok" if mounted_libs == len(emby_libs) else "warn",
+            }
+        )
+
+    extra_views = [
+        {
+            "id": "emby_logs",
+            "label": "Emby 容器日志",
+            "title": "Emby 媒体容器状态与运行日志（最新在最上方）",
+            "content": _build_emby_view(sys_info),
+        }
+    ]
+
+    return {
+        "enabled": has_emby,
+        "status": status,
+        "status_label": status_label,
+        "summary": summary,
+        "metrics": metrics,
+        "health_pills": health_pills,
+        "warnings": warnings,
+        "active_tasks": [],
+        "summary_lines": [],
+        "extra_views": extra_views,
+    }
+
+
+@register_status_module("gdrive", "Google Drive", order=56, target_page="media")
+def _collect_gdrive(ctx: StatusContext) -> dict:
+    sys_info = ctx.system_status or {}
+    mounts = sys_info.get("drive_mounts") or []
+    active_syncs = sys_info.get("drive_sync_active") or []
+    inbox = sys_info.get("inbox") or {}
+
+    warnings: list[dict] = []
+    health_pills: list[dict] = []
+    metrics: list[dict] = []
+    active_tasks: list[dict] = []
+
+    has_drive = bool(mounts or sys_info.get("emby_drive_service") or active_syncs)
+    mount_ok_all = True
+    mount_text = "未配置"
+
+    if mounts:
+        ok_count = sum(1 for m in mounts if m.get("service") == "active" and m.get("mounted"))
+        mount_ok_all = ok_count == len(mounts)
+        mount_text = (
+            f"已挂载 ({ok_count}/{len(mounts)})"
+            if mount_ok_all
+            else f"部分异常 ({ok_count}/{len(mounts)})"
+        )
+        mount_tone = "ok" if mount_ok_all else "warn"
+        if not mount_ok_all:
+            bad = [
+                m.get("name") or m.get("mount_path")
+                for m in mounts
+                if not (m.get("service") == "active" and m.get("mounted"))
+            ]
+            warnings.append(
+                {"level": "warn", "message": f"Google Drive 挂载异常：{', '.join(bad)}"}
+            )
+        health_pills.append(
+            {
+                "module": "gdrive",
+                "label": "Google Drive 挂载",
+                "value": mount_text,
+                "tone": mount_tone,
+            }
+        )
+        metrics.append({"label": "云盘挂载", "value": mount_text, "tone": mount_tone})
+    elif sys_info:
+        ed_svc = str(sys_info.get("emby_drive_service") or "unknown")
+        ed_mounted = bool(sys_info.get("emby_drive_mounted"))
+        mount_ok_all = ed_svc == "active" and ed_mounted
+        mount_text = (
+            "已挂载"
+            if mount_ok_all
+            else f"{zh_service_state(ed_svc)}{'' if ed_mounted else ' / 未挂载'}"
+        )
+        mount_tone = "ok" if mount_ok_all else "warn"
+        health_pills.append(
+            {
+                "module": "gdrive",
+                "label": "Google Drive 挂载",
+                "value": mount_text,
+                "tone": mount_tone,
+            }
+        )
+        metrics.append({"label": "云盘挂载", "value": mount_text, "tone": mount_tone})
+
+    if inbox:
+        inbox_text = f"本地 {inbox.get('file_count', 0)} / 云盘 {inbox.get('archived_count', 0)}"
+        health_pills.append(
+            {"module": "gdrive", "label": "TG-Emby", "value": inbox_text, "tone": "ok"}
+        )
+        metrics.append({"label": "TG-Emby", "value": inbox_text, "tone": "ok"})
+
+    if active_syncs:
+        names = "、".join(str(s.get("name") or s.get("id") or "-") for s in active_syncs)
+        health_pills.append(
+            {"module": "gdrive", "label": "云盘同步", "value": f"上传中 ({names})", "tone": "warn"}
+        )
+        metrics.append(
+            {"label": "活跃同步", "value": f"{len(active_syncs)} 个上传中", "tone": "warn"}
+        )
+        for s in active_syncs:
+            prog = s.get("progress") or "后台上传中..."
+            active_tasks.append(
+                {
+                    "module": "gdrive",
+                    "kind": "drive_sync",
+                    "title": f"云盘同步：{s.get('name') or s.get('id') or '-'}",
+                    "detail": f"{s.get('src_dir', '')} → {s.get('dest', '')} · {prog}",
+                    "progress_pct": None,
+                }
+            )
+
+    if warnings:
+        status, status_label = "warn", "部分异常"
+    elif not has_drive:
+        status, status_label = "off", "未检测"
+    else:
+        status, status_label = "ok", "正常"
+
+    summary_parts = [f"挂载 {mount_text}"]
+    if active_syncs:
+        summary_parts.append(f"上传中 {len(active_syncs)}")
+    if inbox:
+        summary_parts.append(
+            f"本地 {inbox.get('file_count', 0)} / 云盘 {inbox.get('archived_count', 0)}"
+        )
+
+    extra_views = [
+        {
+            "id": "gdrive_sync",
+            "label": "多目录同步日志",
+            "title": "Google Drive 挂载与多目录同步日志（最新在最上方）",
+            "content": _build_gdrive_sync_view(sys_info),
+        },
+        {
+            "id": "gdrive_mount",
+            "label": "挂载服务日志",
+            "title": "Google Drive rclone 挂载服务系统日志（最新在最上方）",
+            "content": _build_gdrive_mount_view(sys_info),
+        },
+    ]
+
+    return {
+        "enabled": has_drive,
         "status": status,
         "status_label": status_label,
         "summary": " · ".join(summary_parts),

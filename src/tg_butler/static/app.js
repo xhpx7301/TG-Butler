@@ -4902,7 +4902,11 @@ function getRuntimeSubviews(moduleId, payload) {
     return [{ id: "events", label: "业务日志", title: "模块运行日志（最新在最上方）" }];
   }
   const extras = Array.isArray(mod.extra_views) ? mod.extra_views : [];
-  if (moduleId === "media" && extras.length) {
+  if (["media", "emby", "gdrive"].includes(moduleId) && extras.length) {
+    const modHasEvents = (payload?.events || []).some((ev) => ev.module === moduleId);
+    if (moduleId === "emby" && !modHasEvents) {
+      return [...extras];
+    }
     return [
       ...extras,
       {
@@ -5090,11 +5094,13 @@ function renderRuntimeLogsCenter() {
     label.textContent = "运行体检";
     const pills = [label];
     for (const item of payload.health_pills || []) {
-      pills.push(
-        makeHealthPill(item.label, item.value, item.tone, () => {
-          selectRuntimeModule(item.module || "all");
-        })
-      );
+      const pill = makeHealthPill(item.label, item.value, item.tone, () => {
+        selectRuntimeModule(item.module || "all");
+      });
+      if (currentRuntimeModule !== "all" && item.module === currentRuntimeModule) {
+        pill.classList.add("is-active");
+      }
+      pills.push(pill);
     }
     strip.replaceChildren(...pills);
   }
@@ -5160,72 +5166,8 @@ function renderRuntimeLogsCenter() {
     }
   }
 
-  // 4. Module Status Cards Grid
-  const grid = $("runtime-modules-grid");
+  // 4. Module Filter Tabs
   const modules = Array.isArray(payload.modules) ? payload.modules : [];
-  if (grid) {
-    grid.replaceChildren(
-      ...modules.map((mod) => {
-        const card = document.createElement("div");
-        card.className = `runtime-module-card status-${mod.status || "ok"}${
-          currentRuntimeModule === mod.id ? " is-selected" : ""
-        }`;
-        card.tabIndex = 0;
-        card.setAttribute("role", "button");
-        card.addEventListener("click", () => selectRuntimeModule(mod.id));
-        card.addEventListener("keydown", (e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            selectRuntimeModule(mod.id);
-          }
-        });
-
-        const head = document.createElement("div");
-        head.className = "runtime-module-head";
-        const nameEl = document.createElement("strong");
-        nameEl.textContent = mod.name;
-        const badge = document.createElement("span");
-        badge.className = `runtime-module-status tone-${mod.status || "ok"}`;
-        badge.textContent = mod.status_label || "正常";
-        head.append(nameEl, badge);
-
-        const summary = document.createElement("p");
-        summary.className = "runtime-module-summary";
-        summary.textContent = mod.summary || "";
-
-        const metricsWrap = document.createElement("div");
-        metricsWrap.className = "runtime-module-metrics";
-        for (const m of mod.metrics || []) {
-          const chip = document.createElement("span");
-          chip.className = `runtime-metric-chip tone-${m.tone || "neutral"}`;
-          chip.textContent = `${m.label}: ${m.value}`;
-          metricsWrap.append(chip);
-        }
-
-        const foot = document.createElement("div");
-        foot.className = "runtime-module-foot";
-        const hint = document.createElement("span");
-        hint.textContent = currentRuntimeModule === mod.id ? "当前正在查看此模块日志" : "点击筛选此模块日志";
-        foot.append(hint);
-        if (mod.target_page && mod.target_page !== "logs" && VALID_PAGES.has(mod.target_page)) {
-          const jumpBtn = document.createElement("button");
-          jumpBtn.type = "button";
-          jumpBtn.className = "runtime-module-jump";
-          jumpBtn.textContent = "前往配置 →";
-          jumpBtn.addEventListener("click", (e) => {
-            e.stopPropagation();
-            navigate(mod.target_page);
-          });
-          foot.append(jumpBtn);
-        }
-
-        card.append(head, summary, metricsWrap, foot);
-        return card;
-      })
-    );
-  }
-
-  // 5. Module Filter Tabs
   const tabBar = $("runtime-module-tabs");
   if (tabBar) {
     const tabItems = [{ id: "all", name: "全部模块", status: "ok" }, ...modules];
@@ -5237,15 +5179,54 @@ function renderRuntimeLogsCenter() {
         btn.classList.toggle("is-active", currentRuntimeModule === item.id);
         btn.setAttribute("aria-selected", String(currentRuntimeModule === item.id));
         btn.append(document.createTextNode(item.name));
-        if (item.id !== "all" && (item.status === "err" || item.status === "warn")) {
+        if (item.id !== "all") {
           const dot = document.createElement("span");
-          dot.className = `runtime-tab-dot tone-${item.status}`;
+          dot.className = `runtime-tab-dot tone-${item.status || "ok"}`;
           btn.append(dot);
         }
         btn.addEventListener("click", () => selectRuntimeModule(item.id));
         return btn;
       })
     );
+  }
+
+  // 5. Compact Selected-Module Summary Strip
+  const modBar = $("runtime-module-bar");
+  if (modBar) {
+    const selectedMod =
+      currentRuntimeModule === "all"
+        ? null
+        : modules.find((m) => m.id === currentRuntimeModule) || null;
+    if (selectedMod) {
+      const main = document.createElement("div");
+      main.className = "runtime-module-bar-main";
+      const badge = document.createElement("span");
+      badge.className = `runtime-module-status tone-${selectedMod.status || "ok"}`;
+      badge.textContent = `${selectedMod.name} · ${selectedMod.status_label || "正常"}`;
+      const summary = document.createElement("span");
+      summary.className = "runtime-module-bar-summary";
+      summary.textContent = selectedMod.summary || "";
+      main.append(badge, summary);
+
+      const children = [main];
+      if (
+        selectedMod.target_page &&
+        selectedMod.target_page !== "logs" &&
+        VALID_PAGES.has(selectedMod.target_page)
+      ) {
+        const jumpBtn = document.createElement("button");
+        jumpBtn.type = "button";
+        jumpBtn.className = "runtime-module-jump";
+        jumpBtn.textContent = "前往配置 →";
+        jumpBtn.addEventListener("click", () => navigate(selectedMod.target_page));
+        children.push(jumpBtn);
+      }
+      modBar.replaceChildren(...children);
+      modBar.hidden = false;
+    } else {
+      modBar.replaceChildren();
+      modBar.hidden = true;
+    }
   }
 
   renderRuntimeLogTerminal();
@@ -5273,17 +5254,21 @@ function renderMediaCompactStatus(payload) {
   label.textContent = "运行体检";
   const pills = [label];
   const relevantPills = (payload.health_pills || []).filter(
-    (p) => p.module === "media" || p.label === "TG-Butler 服务"
+    (p) =>
+      ["media", "emby", "gdrive"].includes(p.module) || p.label === "TG-Butler 服务"
   );
   for (const item of relevantPills) {
+    const targetMod = ["media", "emby", "gdrive"].includes(item.module) ? item.module : "core";
     pills.push(
-      makeHealthPill(item.label, item.value, item.tone, () => openLogsPage("media", "media_log"))
+      makeHealthPill(item.label, item.value, item.tone, () => openLogsPage(targetMod))
     );
   }
   strip.replaceChildren(...pills);
 
   if (warnBox) {
-    const mediaWarnings = (payload.warnings || []).filter((w) => w.module === "media");
+    const mediaWarnings = (payload.warnings || []).filter((w) =>
+      ["media", "emby", "gdrive"].includes(w.module)
+    );
     if (mediaWarnings.length) {
       warnBox.textContent = `⚠️ ${mediaWarnings.map((w) => w.message).join("；")}`;
       warnBox.hidden = false;

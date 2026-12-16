@@ -302,13 +302,14 @@
 
         <!-- RUNTIME LOGS & STATUS CENTER -->
         <section data-section="logs" class="page-section" hidden>
-          <article class="card">
+          <article class="card runtime-center-card">
             <div class="panel-head">
               <div>
-                <h2>全功能运行状态</h2>
-                <p class="muted">集中监控核心服务、群组监控、定时签到、NodeSeek、日报与 AI、媒体与 Emby、备份及未来新增功能模块的实时健康状态。</p>
+                <h2>全功能运行日志与状态</h2>
+                <p class="muted">集中监控核心服务、签到、NodeSeek、日报 AI、媒体下载、Emby、Google Drive、备份及后续扩展模块。</p>
               </div>
               <div class="panel-controls">
+                <span id="runtime-generated-at" class="cache-pill" hidden></span>
                 <label class="runtime-auto-poll">
                   <input type="checkbox" id="runtime-auto-poll">
                   <span>自动刷新</span>
@@ -326,24 +327,14 @@
 
             <div id="runtime-active-tasks" class="runtime-active-tasks" hidden></div>
 
-            <div id="runtime-modules-grid" class="runtime-modules-grid"></div>
-          </article>
-
-          <article class="card">
-            <div class="panel-head">
-              <div>
-                <h2>运行日志中心</h2>
-                <p class="muted">按功能模块、子视图、日志级别或关键词实时筛选业务事件与底层服务日志（最新在最上方）。</p>
-              </div>
-              <span id="runtime-generated-at" class="cache-pill" hidden></span>
-            </div>
-
             <div id="runtime-module-tabs" class="segmented runtime-module-tabs" role="tablist" aria-label="按模块查看运行日志">
               <button type="button" class="is-active" data-runtime-module="all">全部模块</button>
             </div>
 
+            <div id="runtime-module-bar" class="runtime-module-bar" hidden></div>
+
             <div class="runtime-log-toolbar">
-              <div id="runtime-subview-tabs" class="segmented segmented-sm" role="tablist" aria-label="子日志视图" hidden></div>
+              <div id="runtime-subview-tabs" class="segmented segmented-sm runtime-subview-tabs" role="tablist" aria-label="子日志视图" hidden></div>
               <div class="runtime-log-filters">
                 <select id="runtime-level-filter" aria-label="按日志级别筛选">
                   <option value="all">全部级别</option>

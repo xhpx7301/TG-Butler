@@ -28,7 +28,7 @@ def test_runtime_event_log_append_filter_and_media_mirror(tmp_path):
     assert len(all_events) == 4
     # Newest first
     assert all_events[0]["module"] == "media"
-    assert all_events[0]["module_name"] == "媒体与 Emby"
+    assert all_events[0]["module_name"] == "媒体下载"
     assert "demo.mp4" in all_events[0]["message"]
 
     only_errors = read_runtime_events(data_dir, level="ERROR")
@@ -171,20 +171,29 @@ def test_runtime_logs_api_covers_all_modules_and_auto_discovers_future_modules(t
     payload = resp.get_json()
 
     module_ids = [m["id"] for m in payload["modules"]]
-    assert module_ids[:6] == ["core", "checkin", "nodeseek", "summary", "media", "backup"]
+    assert module_ids[:8] == [
+        "core",
+        "checkin",
+        "nodeseek",
+        "summary",
+        "media",
+        "emby",
+        "gdrive",
+        "backup",
+    ]
     # Auto-discovered future module!
     assert "rss_watch" in module_ids
     rss_mod = next(m for m in payload["modules"] if m["id"] == "rss_watch")
     assert rss_mod["name"] == "RSS 订阅监控"
     assert rss_mod["status"] == "warn"
 
-    # Media module preserves all 3 sub-views and active download polling
+    # Media, Emby, and Google Drive are cleanly separated into dedicated modules
     media_mod = next(m for m in payload["modules"] if m["id"] == "media")
-    assert [v["id"] for v in media_mod["extra_views"]] == [
-        "media_log",
-        "emby_drive",
-        "tg_emby_files",
-    ]
+    assert [v["id"] for v in media_mod["extra_views"]] == ["media_log", "tg_emby_files"]
+    emby_mod = next(m for m in payload["modules"] if m["id"] == "emby")
+    assert [v["id"] for v in emby_mod["extra_views"]] == ["emby_logs"]
+    gdrive_mod = next(m for m in payload["modules"] if m["id"] == "gdrive")
+    assert [v["id"] for v in gdrive_mod["extra_views"]] == ["gdrive_sync", "gdrive_mount"]
     assert payload["poll_recommended"] is True
     assert any(
         t["kind"] == "download" and t["progress_pct"] == 50.0

@@ -2736,6 +2736,24 @@ select:focus {
   box-shadow: var(--shadow-xs);
 }
 
+.readiness-pill.is-active {
+  box-shadow: 0 0 0 2px var(--accent-ring);
+}
+
+.runtime-center-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.runtime-center-card .panel-head {
+  margin-bottom: 0;
+}
+
+.runtime-center-card .readiness-bar {
+  margin-bottom: 0;
+}
+
 .runtime-auto-poll {
   display: inline-flex;
   align-items: center;
@@ -2759,15 +2777,14 @@ select:focus {
 
 .runtime-warnings-stack {
   display: grid;
-  gap: 8px;
-  margin-top: 10px;
+  gap: 6px;
 }
 
 .runtime-warning-item {
-  padding: 9px 13px;
+  padding: 8px 12px;
   border-radius: var(--radius-sm);
   font-size: 12.5px;
-  line-height: 1.5;
+  line-height: 1.45;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -2795,17 +2812,16 @@ select:focus {
 
 .runtime-active-tasks {
   display: grid;
-  gap: 8px;
-  margin-top: 12px;
+  gap: 6px;
 }
 
 .runtime-task-card {
-  padding: 10px 14px;
+  padding: 9px 12px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--accent-ring);
   background: var(--accent-soft);
   display: grid;
-  gap: 6px;
+  gap: 5px;
 }
 
 .runtime-task-head {
@@ -2828,7 +2844,7 @@ select:focus {
 }
 
 .runtime-progress-track {
-  height: 6px;
+  height: 5px;
   border-radius: 999px;
   background: var(--bg-muted);
   overflow: hidden;
@@ -2841,64 +2857,63 @@ select:focus {
   transition: width 0.25s ease;
 }
 
-.runtime-modules-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 12px;
-  margin-top: 14px;
+.runtime-module-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  width: fit-content;
+  max-width: 100%;
 }
 
-.runtime-module-card {
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--bg-subtle);
-  padding: 13px 15px;
+.runtime-module-tabs .runtime-tab-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-left: 5px;
+  vertical-align: middle;
+}
+
+.runtime-module-tabs .runtime-tab-dot.tone-ok {
+  background: var(--emerald);
+}
+
+.runtime-module-tabs .runtime-tab-dot.tone-err {
+  background: var(--danger);
+}
+
+.runtime-module-tabs .runtime-tab-dot.tone-warn {
+  background: var(--amber);
+}
+
+.runtime-module-tabs .runtime-tab-dot.tone-off {
+  background: var(--text-muted);
+  opacity: 0.55;
+}
+
+.runtime-module-bar {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  cursor: pointer;
-  text-align: left;
-  transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.12s ease;
-}
-
-.runtime-module-card:hover {
-  border-color: var(--border-strong);
-  box-shadow: var(--shadow-xs);
-  transform: translateY(-1px);
-}
-
-.runtime-module-card.is-selected {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-ring);
-  background: var(--bg-surface);
-}
-
-.runtime-module-card.status-err {
-  border-left: 3px solid var(--danger);
-}
-
-.runtime-module-card.status-warn {
-  border-left: 3px solid var(--amber);
-}
-
-.runtime-module-card.status-ok {
-  border-left: 3px solid var(--emerald);
-}
-
-.runtime-module-card.status-off {
-  border-left: 3px solid var(--border-strong);
-}
-
-.runtime-module-head {
-  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 8px 12px;
+  padding: 7px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  font-size: 12.5px;
 }
 
-.runtime-module-head strong {
-  font-size: 14px;
-  color: var(--text-primary);
+.runtime-module-bar-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.runtime-module-bar-summary {
+  color: var(--text-secondary);
 }
 
 .runtime-module-status {
@@ -2929,89 +2944,19 @@ select:focus {
   color: var(--text-muted);
 }
 
-.runtime-module-summary {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--text-secondary);
-  line-height: 1.45;
-}
-
-.runtime-module-metrics {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.runtime-metric-chip {
-  font-size: 11.5px;
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-}
-
-.runtime-metric-chip.tone-ok {
-  color: var(--emerald);
-  border-color: rgba(5, 150, 105, 0.25);
-}
-
-.runtime-metric-chip.tone-warn {
-  color: var(--amber);
-  border-color: rgba(217, 119, 6, 0.28);
-}
-
-.runtime-metric-chip.tone-err {
-  color: var(--danger);
-  border-color: rgba(220, 38, 38, 0.28);
-}
-
-.runtime-module-foot {
-  margin-top: auto;
-  padding-top: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 11.5px;
-  color: var(--text-muted);
-}
-
 .runtime-module-jump {
   background: none;
   border: none;
   padding: 0;
   color: var(--accent);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .runtime-module-jump:hover {
   text-decoration: underline;
-}
-
-.runtime-module-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  max-width: 100%;
-}
-
-.runtime-module-tabs .runtime-tab-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  margin-left: 5px;
-  vertical-align: middle;
-}
-
-.runtime-module-tabs .runtime-tab-dot.tone-err {
-  background: var(--danger);
-}
-
-.runtime-module-tabs .runtime-tab-dot.tone-warn {
-  background: var(--amber);
 }
 
 .runtime-log-toolbar {
@@ -3019,8 +2964,18 @@ select:focus {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-top: 12px;
+  gap: 8px 10px;
+}
+
+.runtime-subview-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.runtime-subview-tabs button {
+  flex: 0 0 auto;
 }
 
 .runtime-log-filters {
@@ -3033,14 +2988,14 @@ select:focus {
 
 .runtime-log-filters select {
   width: auto;
-  min-width: 116px;
-  padding: 6px 10px;
+  min-width: 112px;
+  padding: 5px 10px;
   font-size: 12.5px;
 }
 
 .runtime-log-filters .search-input {
-  min-width: 190px;
-  padding: 6px 10px;
+  width: 210px;
+  padding: 5px 10px;
   font-size: 12.5px;
 }
 
@@ -3058,13 +3013,11 @@ select:focus {
 }
 
 #runtime-log-output {
-  max-height: 540px;
+  min-height: 360px;
+  max-height: 580px;
 }
 
 @media (max-width: 760px) {
-  .runtime-modules-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .runtime-log-filters {
     width: 100%;
     margin-left: 0;
@@ -3072,6 +3025,7 @@ select:focus {
   .runtime-log-filters select,
   .runtime-log-filters .search-input {
     flex: 1;
+    width: auto;
     min-width: 0;
   }
 }

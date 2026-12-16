@@ -27,7 +27,9 @@ _MODULE_LABELS: dict[str, str] = {
     "checkin": "定时签到",
     "nodeseek": "NodeSeek",
     "summary": "日报与 AI",
-    "media": "媒体与 Emby",
+    "media": "媒体下载",
+    "emby": "Emby",
+    "gdrive": "Google Drive",
     "backup": "备份与维护",
 }
 

@@ -787,7 +787,7 @@ def create_app(config: Path, *, control=system_control) -> Flask:
         raw = _control_call("drive-rules-save", json.dumps(body, ensure_ascii=False)).strip()
         data = json.loads(raw) if raw else {"rules": [], "message": "已保存"}
         rule_count = len(data.get("rules", []))
-        log_web_event("media", "INFO", f"已更新 Google Drive 同步规则（共 {rule_count} 条）")
+        log_web_event("gdrive", "INFO", f"已更新 Google Drive 同步规则（共 {rule_count} 条）")
         return jsonify(rules=data.get("rules", []), message=data.get("message", "已保存"))
 
     @app.post("/api/media/drive-rules/run")
@@ -801,7 +801,7 @@ def create_app(config: Path, *, control=system_control) -> Flask:
             "drive-rules-run", json.dumps({"rule_id": rid}, ensure_ascii=False)
         ).strip()
         data = json.loads(raw) if raw else {"message": "已触发后台同步"}
-        log_web_event("media", "INFO", f"手动触发 Google Drive 规则同步：{rid}")
+        log_web_event("gdrive", "INFO", f"手动触发 Google Drive 规则同步：{rid}")
         return jsonify(message=data.get("message", "已触发后台同步"))
 
     @app.post("/api/update")
