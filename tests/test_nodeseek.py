@@ -370,3 +370,19 @@ def test_scheduled_run_triggers_notification_on_failure(tmp_path, monkeypatch):
     accounts.run_due()
     assert sent == [("测试号", "blocked")]
 
+
+def test_browser_ssh_override_validation():
+    valid = NodeSeekRequestSettings.model_validate(
+        {"browser": {"ssh_host": "oracle-tyo", "ssh_port": 28377, "ssh_user": "root"}}
+    )
+    assert valid.browser.ssh_host == "oracle-tyo"
+    assert valid.browser.ssh_port == 28377
+    assert valid.browser.ssh_user == "root"
+
+    with pytest.raises(ValueError, match="SSH 主机"):
+        NodeSeekRequestSettings.model_validate({"browser": {"ssh_host": "host; rm -rf /"}})
+    with pytest.raises(ValueError, match="SSH 主机"):
+        NodeSeekRequestSettings.model_validate({"browser": {"ssh_host": "-oProxyCommand=bad"}})
+    with pytest.raises(ValueError, match="SSH 用户名"):
+        NodeSeekRequestSettings.model_validate({"browser": {"ssh_user": "bad user"}})
+

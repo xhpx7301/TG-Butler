@@ -2691,3 +2691,16 @@ select:focus {
   gap: 8px;
   align-items: center;
 }
+
+.nodeseek-ssh-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.nodeseek-ssh-row input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}

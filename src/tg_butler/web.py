@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import hashlib
 import json
 import os
 import secrets
+import socket
 import subprocess
+import sys
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -83,6 +86,7 @@ def system_control(action: str, stdin_data: str | None = None) -> str:
         "drive-rules-get",
         "drive-rules-save",
         "drive-rules-run",
+        "ssh-info",
         "update",
     }
     if action not in allowed:
@@ -488,6 +492,68 @@ def create_app(config: Path, *, control=system_control) -> Flask:
         return jsonify(
             settings=nodeseek.get_settings().model_dump(mode="json"),
             environment=browser_environment_status(),
+        )
+
+    ssh_info_lock = threading.Lock()
+    ssh_info_cache: dict[str, object] = {"expires": 0.0, "data": None}
+
+    @app.get("/api/nodeseek/ssh-info")
+    @protected
+    def get_nodeseek_ssh_info():
+        now = time.monotonic()
+        with ssh_info_lock:
+            cached = ssh_info_cache["data"] if now < float(ssh_info_cache["expires"]) else None
+        if cached is None:
+            detected: dict[str, object] = {
+                "port": 22,
+                "user": "root",
+                "public_ip": "",
+                "hostname": socket.gethostname(),
+            }
+            if os.environ.get("TG_BUTLER_CONTROL_MODE") != "supervisor":
+                try:
+                    raw = control("ssh-info").strip()
+                    parsed_info = json.loads(raw) if raw else None
+                    if isinstance(parsed_info, dict):
+                        port_val = parsed_info.get("port")
+                        if type(port_val) is int and 1 <= port_val <= 65535:
+                            detected["port"] = port_val
+                        user_val = str(parsed_info.get("user") or "").strip()
+                        if user_val:
+                            detected["user"] = user_val
+                        ip_val = str(parsed_info.get("public_ip") or "").strip()
+                        if ip_val:
+                            detected["public_ip"] = ip_val
+                        host_val = str(parsed_info.get("hostname") or "").strip()
+                        if host_val:
+                            detected["hostname"] = host_val
+                except Exception:
+                    pass
+            with ssh_info_lock:
+                ssh_info_cache["data"] = detected
+                ssh_info_cache["expires"] = now + 300.0
+            cached = detected
+
+        saved_browser = nodeseek.get_settings().browser
+        cli_candidate = Path(sys.executable).resolve().parent / "tg-butler"
+        cli_path = (
+            str(cli_candidate)
+            if cli_candidate.exists()
+            else "/opt/tg-butler/.venv/bin/tg-butler"
+        )
+        return jsonify(
+            detected=cached,
+            override={
+                "ssh_host": saved_browser.ssh_host,
+                "ssh_port": saved_browser.ssh_port,
+                "ssh_user": saved_browser.ssh_user,
+            },
+            runtime={
+                "cli_path": cli_path,
+                "config_path": str(config),
+                "service_user": getpass.getuser(),
+                "docker_mode": os.environ.get("TG_BUTLER_CONTROL_MODE") == "supervisor",
+            },
         )
 
     @app.post("/api/nodeseek/settings")

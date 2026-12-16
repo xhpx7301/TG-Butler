@@ -3519,7 +3519,14 @@ let nodeSeekSettingsState = {
   notify_on: "off",
   flaresolverr: { url: "http://127.0.0.1:8191/v1", timeout_seconds: 60, wait_seconds: 0, disable_media: true },
   cloudscraper: { connect_timeout_seconds: 10, read_timeout_seconds: 25, challenge_delay_seconds: 5 },
-  browser: { timeout_seconds: 60, wait_seconds: 2, disable_media: false },
+  browser: {
+    timeout_seconds: 60,
+    wait_seconds: 2,
+    disable_media: false,
+    ssh_host: "",
+    ssh_port: 0,
+    ssh_user: "",
+  },
 };
 let nodeSeekEnvState = null;
 
@@ -3601,6 +3608,9 @@ function collectNodeSeekSettings() {
       timeout_seconds: Number($("ns-browser-timeout").value),
       wait_seconds: Number($("ns-browser-wait").value),
       disable_media: $("ns-browser-disable-media").checked,
+      ssh_host: $("ns-browser-ssh-host").value.trim(),
+      ssh_port: Number($("ns-browser-ssh-port").value || 0),
+      ssh_user: $("ns-browser-ssh-user").value.trim(),
     },
   };
 }
@@ -3652,6 +3662,9 @@ function applyNodeSeekSettings(settings, environment) {
     $("ns-browser-timeout").value = br.timeout_seconds ?? 60;
     $("ns-browser-wait").value = br.wait_seconds ?? 2;
     $("ns-browser-disable-media").checked = Boolean(br.disable_media);
+    $("ns-browser-ssh-host").value = br.ssh_host || "";
+    $("ns-browser-ssh-port").value = br.ssh_port ?? 0;
+    $("ns-browser-ssh-user").value = br.ssh_user || "";
     syncStateToggle($("ns-browser-disable-media"));
     updateNodeSeekFetcherHint();
   }
@@ -3659,6 +3672,77 @@ function applyNodeSeekSettings(settings, environment) {
     nodeSeekEnvState = environment;
     renderNodeSeekEnv(environment);
   }
+}
+
+function fallbackBrowserHostname() {
+  const host = window.location.hostname || "";
+  if (!host || host === "localhost" || host === "127.0.0.1" || host === "::1") return "";
+  return host;
+}
+
+function buildNodeSeekSshCommand(accountId, sshInfo, targetMode = "auto") {
+  const detected = sshInfo?.detected || {};
+  const override = sshInfo?.override || {};
+  const runtime = sshInfo?.runtime || {};
+  const cliPath = runtime.cli_path || "/opt/tg-butler/.venv/bin/tg-butler";
+  const configPath = runtime.config_path || "/opt/tg-butler/config.yaml";
+  const serviceUser = runtime.service_user || "tgbutler";
+
+  let target = "";
+  let port = Number(detected.port || 22);
+  let effectiveUser = detected.user || "root";
+
+  if (targetMode === "alias" && detected.hostname) {
+    target = detected.hostname;
+    port = 22;
+    effectiveUser = "";
+  } else if (targetMode === "auto" && override.ssh_host) {
+    const customHost = override.ssh_host;
+    const customUser = override.ssh_user || "";
+    const customPort = Number(override.ssh_port || 0);
+    if (customHost.includes("@")) {
+      target = customHost;
+    } else if (customUser) {
+      target = `${customUser}@${customHost}`;
+    } else if (customPort > 0 || customHost.includes(".") || customHost.includes(":")) {
+      target = `${effectiveUser}@${customHost}`;
+    } else {
+      target = customHost;
+    }
+    port = customPort > 0 ? customPort : (customHost.includes(".") || customHost.includes(":") ? port : 22);
+    effectiveUser = customUser || effectiveUser;
+  } else {
+    const host = detected.public_ip || fallbackBrowserHostname() || detected.hostname || "服务器地址";
+    effectiveUser = override.ssh_user || detected.user || "root";
+    port = Number(override.ssh_port || 0) || Number(detected.port || 22);
+    target = host.includes("@") ? host : `${effectiveUser}@${host}`;
+  }
+
+  const portArg = port && port !== 22 ? `-p ${port} ` : "";
+  const remotePrefix = effectiveUser && effectiveUser === serviceUser ? "" : `sudo -u ${serviceUser} `;
+  const remoteCmd = `${remotePrefix}${cliPath} --config ${configPath} nodeseek-login ${accountId}`;
+  return `ssh -o ExitOnForwardFailure=yes -t ${portArg}-L 127.0.0.1:15900:127.0.0.1:15900 ${target} "${remoteCmd}"`;
+}
+
+async function copyTextValue(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      /* fallback below */
+    }
+  }
+  const helper = document.createElement("textarea");
+  helper.value = text;
+  helper.setAttribute("readonly", "");
+  helper.style.position = "fixed";
+  helper.style.opacity = "0";
+  document.body.append(helper);
+  helper.select();
+  const ok = document.execCommand("copy");
+  helper.remove();
+  return ok;
 }
 
 function renderNodeSeekAccounts(accounts) {
@@ -3717,17 +3801,73 @@ function renderNodeSeekAccounts(accounts) {
     }));
     const login = find("login");
     login.hidden = !usesBrowser;
-    login.addEventListener("click", () => {
+    login.addEventListener("click", () => withLoading(login, async () => {
+      const sshInfo = await api("nodeseek/ssh-info");
+      const detected = sshInfo.detected || {};
+      const override = sshInfo.override || {};
+      const hasAlias = Boolean(detected.hostname && detected.hostname !== detected.public_ip);
+
       const guide = document.createElement("p");
-      guide.textContent = "在电脑终端运行此命令，把 SSH主机 替换成部署 TG-Butler 的服务器。打开终端显示的本地地址，在远程 Chromium 登录 NodeSeek。登录后从 Chromium 的 ⋮ 菜单退出。";
+      guide.textContent = "已自动检测服务器连接参数。点击右侧「复制命令」并在电脑终端运行，再打开终端显示的本地地址登录 NodeSeek，完成后从 Chromium 的 ⋮ 菜单选择 Exit 退出。";
+
+      const meta = document.createElement("p");
+      meta.className = "muted";
+      const metaParts = [];
+      if (detected.public_ip) metaParts.push(`公网 IP ${detected.public_ip}`);
+      if (detected.port) metaParts.push(`SSH 端口 ${detected.port}`);
+      if (detected.user) metaParts.push(`用户 ${detected.user}`);
+      if (detected.hostname) metaParts.push(`主机名 ${detected.hostname}`);
+      if (override.ssh_host) metaParts.push(`已配置覆盖主机 ${override.ssh_host}`);
+      meta.textContent = metaParts.length ? `自动检测：${metaParts.join(" · ")}` : "";
+
       const command = document.createElement("input");
       command.readOnly = true;
       command.setAttribute("aria-label", "打开服务器浏览器的 SSH 命令");
-      command.value = 'ssh -o ExitOnForwardFailure=yes -t -L 127.0.0.1:15900:127.0.0.1:15900 SSH主机 '
-        + '"sudo -u tgbutler /opt/tg-butler/.venv/bin/tg-butler --config /opt/tg-butler/config.yaml '
-        + `nodeseek-login ${account.id}"`;
+      command.value = buildNodeSeekSshCommand(account.id, sshInfo, "auto");
       command.addEventListener("focus", () => command.select());
-      const nodes = [guide, command];
+
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "btn-primary btn-sm";
+      copyBtn.textContent = "复制命令";
+      copyBtn.addEventListener("click", async () => {
+        if (await copyTextValue(command.value)) {
+          toast("已复制 SSH 登录命令，可直接粘贴到终端执行。", "success");
+        } else {
+          command.select();
+          toast("请按 Ctrl+C 复制选中的命令。", "info");
+        }
+      });
+
+      const cmdRow = document.createElement("div");
+      cmdRow.className = "nodeseek-ssh-row";
+      cmdRow.append(command, copyBtn);
+
+      const nodes = [guide];
+      if (meta.textContent) nodes.push(meta);
+      nodes.push(cmdRow);
+
+      if (hasAlias && !override.ssh_host) {
+        const modeBar = document.createElement("div");
+        modeBar.className = "form-actions";
+        const directBtn = document.createElement("button");
+        directBtn.type = "button";
+        directBtn.className = "btn-secondary btn-sm";
+        directBtn.textContent = `使用公网直连 (${detected.public_ip || fallbackBrowserHostname()})`;
+        directBtn.addEventListener("click", () => {
+          command.value = buildNodeSeekSshCommand(account.id, sshInfo, "direct");
+        });
+        const aliasBtn = document.createElement("button");
+        aliasBtn.type = "button";
+        aliasBtn.className = "btn-secondary btn-sm";
+        aliasBtn.textContent = `改用 SSH 别名 (${detected.hostname})`;
+        aliasBtn.addEventListener("click", () => {
+          command.value = buildNodeSeekSshCommand(account.id, sshInfo, "alias");
+        });
+        modeBar.append(directBtn, aliasBtn);
+        nodes.push(modeBar);
+      }
+
       if (nodeSeekEnvState && !nodeSeekEnvState.browser_login_ready) {
         const warn = document.createElement("p");
         warn.className = "muted";
@@ -3735,7 +3875,7 @@ function renderNodeSeekAccounts(accounts) {
         nodes.push(warn);
       }
       openModal({ title: "登录 NodeSeek 官网", bodyNodes: nodes, hideFooter: true });
-    });
+    }));
     find("edit").addEventListener("click", () => editNodeSeekAccount(account));
     const remove = find("remove");
     remove.addEventListener("click", () => withLoading(remove, async () => {

@@ -123,6 +123,13 @@ def test_nodeseek_web_flow_does_not_require_telegram_service(web, monkeypatch):
     assert probe.json["ok"] is True
     control.assert_not_called()
 
+    ssh_resp = client.get("/api/nodeseek/ssh-info")
+    assert ssh_resp.status_code == 200
+    assert ssh_resp.json["detected"]["port"] == 22
+    assert ssh_resp.json["override"]["ssh_host"] == ""
+    assert "config_path" in ssh_resp.json["runtime"]
+    control.assert_called_once_with("ssh-info")
+
 
 def test_all_private_data_requires_admin_and_writes_require_csrf(web):
     app, _, control = web

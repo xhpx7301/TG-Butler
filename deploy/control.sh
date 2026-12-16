@@ -403,6 +403,84 @@ PY
     drive-rules-run)
         exec /usr/local/sbin/drive-sync.py --run-rule-async
         ;;
+    ssh-info)
+        /usr/bin/python3 - <<'PY'
+import ipaddress
+import json
+import re
+import shutil
+import socket
+import subprocess
+import urllib.request
+
+port = 22
+user = "root"
+sshd = shutil.which("sshd") or "/usr/sbin/sshd"
+try:
+    out = subprocess.check_output([sshd, "-T"], text=True, stderr=subprocess.DEVNULL, timeout=3)
+    for line in out.splitlines():
+        parts = line.split(None, 1)
+        if len(parts) == 2:
+            key, val = parts[0].lower(), parts[1].strip().lower()
+            if key == "port" and val.isdigit():
+                port = int(val)
+            elif key == "permitrootlogin" and val == "no":
+                user = ""
+except Exception:
+    pass
+
+if not user:
+    try:
+        with open("/etc/passwd", encoding="utf-8") as fh:
+            for line in fh:
+                fields = line.split(":")
+                if len(fields) >= 7 and fields[2].isdigit() and 1000 <= int(fields[2]) < 65534:
+                    if not fields[6].strip().endswith(("nologin", "false")):
+                        user = fields[0]
+                        break
+    except Exception:
+        pass
+    user = user or "root"
+
+public_ip = ""
+ip_bin = shutil.which("ip") or "/usr/sbin/ip"
+try:
+    out = subprocess.check_output(
+        [ip_bin, "-4", "-o", "addr", "show", "scope", "global"],
+        text=True,
+        stderr=subprocess.DEVNULL,
+        timeout=2,
+    )
+    for line in out.splitlines():
+        m = re.search(r"\binet\s+(\d+\.\d+\.\d+\.\d+)/", line)
+        if m:
+            addr = ipaddress.ip_address(m.group(1))
+            if addr.is_global:
+                public_ip = str(addr)
+                break
+except Exception:
+    pass
+
+if not public_ip:
+    for url in ("https://api.ipify.org", "https://ifconfig.me/ip"):
+        try:
+            with urllib.request.urlopen(url, timeout=2) as resp:
+                candidate = resp.read().decode("utf-8", errors="ignore").strip()
+                addr = ipaddress.ip_address(candidate)
+                if addr.version == 4 and addr.is_global:
+                    public_ip = str(addr)
+                    break
+        except Exception:
+            continue
+
+print(json.dumps({
+    "port": port,
+    "user": user,
+    "public_ip": public_ip,
+    "hostname": socket.gethostname(),
+}, ensure_ascii=False))
+PY
+        ;;
     update)
         if /usr/bin/systemctl is-active --quiet tg-butler-update.service; then
             printf '更新已在进行中，请稍后刷新页面查看结果。\n'

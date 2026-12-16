@@ -550,6 +550,17 @@
                     <span>轻量加载（屏蔽图片/字体）</span>
                     <input id="ns-browser-disable-media" name="browser_disable_media" type="checkbox">
                   </label>
+                  <label>SSH 主机 / 别名（可选）
+                    <input id="ns-browser-ssh-host" name="browser_ssh_host" maxlength="255" placeholder="留空自动检测公网 IP">
+                    <small>如本机 ~/.ssh/config 配置了别名（如 oracle-tyo）可填别名。</small>
+                  </label>
+                  <label>SSH 端口（0 为自动检测）
+                    <input id="ns-browser-ssh-port" name="browser_ssh_port" type="number" min="0" max="65535" step="1" value="0" required>
+                    <small>默认自动读取服务器 sshd 实际监听端口。</small>
+                  </label>
+                  <label>SSH 登录用户（可选）
+                    <input id="ns-browser-ssh-user" name="browser_ssh_user" maxlength="64" placeholder="留空自动检测（如 root）">
+                  </label>
                 </div>
                 <div id="nodeseek-env-status" class="nodeseek-env-pills" aria-live="polite"></div>
               </div>

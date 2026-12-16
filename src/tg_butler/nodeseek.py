@@ -109,6 +109,29 @@ class BrowserSettings(StrictModel):
     timeout_seconds: int = Field(default=60, ge=15, le=180)
     wait_seconds: int = Field(default=2, ge=0, le=30)
     disable_media: bool = False
+    ssh_host: str = ""
+    ssh_port: int = Field(default=0, ge=0, le=65535)
+    ssh_user: str = ""
+
+    @field_validator("ssh_host", mode="before")
+    @classmethod
+    def validate_ssh_host(cls, value: object) -> str:
+        host = str(value or "").strip()
+        if not host:
+            return ""
+        if host.startswith("-") or not re.fullmatch(r"[A-Za-z0-9._:@-]{1,255}", host):
+            raise ValueError("SSH 主机格式无效，请填写 IP、域名、SSH 别名或 用户@主机")
+        return host
+
+    @field_validator("ssh_user", mode="before")
+    @classmethod
+    def validate_ssh_user(cls, value: object) -> str:
+        user = str(value or "").strip()
+        if not user:
+            return ""
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}", user):
+            raise ValueError("SSH 用户名格式无效")
+        return user
 
 
 class NodeSeekRequestSettings(StrictModel):
