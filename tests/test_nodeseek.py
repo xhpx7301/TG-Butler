@@ -391,6 +391,38 @@ def test_manual_run_notifies_once_and_skips_duplicate_same_day(tmp_path, monkeyp
     assert sent == [("测试号", "success")]
 
 
+def test_drumstick_balance_extracted_from_json_and_user_card():
+    from tg_butler.nodeseek import attendance_response, extract_drumsticks_from_html
+
+    ok_status, ok_msg = attendance_response(
+        httpx.Response(200, json={"success": True, "gain": 6, "current": 208})
+    )
+    assert ok_status == "success"
+    assert "获得 6 个鸡腿" in ok_msg
+    assert "当前共有 208 个鸡腿" in ok_msg
+
+    sample_html = """
+    <html><body>
+      <div>帖子：送 999 个鸡腿抽奖</div>
+      <aside>
+        <div>等级 Lv 1</div>
+        <div>主题帖 0</div>
+        <div>鸡腿 202</div>
+        <div>评论数 0</div>
+        <div>星辰 0</div>
+      </aside>
+    </body></html>
+    """
+    current = extract_drumsticks_from_html(sample_html)
+    assert current == 202
+    already_status, already_msg = attendance_response(
+        httpx.Response(500, json={"success": False, "message": "今天已完成签到"}),
+        current_drumsticks=current,
+    )
+    assert already_status == "already"
+    assert already_msg == "当日已签到，当前共有 202 个鸡腿。"
+
+
 def test_browser_ssh_override_validation():
     valid = NodeSeekRequestSettings.model_validate(
         {"browser": {"ssh_host": "oracle-tyo", "ssh_port": 28377, "ssh_user": "root"}}

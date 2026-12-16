@@ -243,6 +243,44 @@ class _PreParser(HTMLParser):
             self.parts.append(data)
 
 
+class _TextParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self._skip_depth = 0
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        if tag.lower() in {"script", "style"}:
+            self._skip_depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() in {"script", "style"} and self._skip_depth > 0:
+            self._skip_depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_depth == 0:
+            self.parts.append(data)
+
+
+def extract_drumsticks_from_text(text: str) -> int | None:
+    if not text:
+        return None
+    collapsed = " ".join(text.split())
+    match = re.search(
+        r"等级.{0,120}?鸡腿\s*[:：]?\s*(\d{1,9}).{0,120}?星辰",
+        collapsed,
+    )
+    return int(match.group(1)) if match else None
+
+
+def extract_drumsticks_from_html(html: str) -> int | None:
+    if not html:
+        return None
+    parser = _TextParser()
+    parser.feed(html[:400000])
+    return extract_drumsticks_from_text(" ".join(parser.parts))
+
+
 def extract_title(html: str) -> str:
     parser = _TitleParser()
     parser.feed(html[:200000])
@@ -587,8 +625,10 @@ def _submit_with_cloudscraper(
                 timeout=timeout,
                 allow_redirects=False,
             )
+            page_drumsticks = extract_drumsticks_from_html(landing.text)
             return attendance_response(
-                httpx.Response(resp.status_code, headers=dict(resp.headers), text=resp.text)
+                httpx.Response(resp.status_code, headers=dict(resp.headers), text=resp.text),
+                current_drumsticks=page_drumsticks,
             )
     except CloudflareException:
         return (
@@ -647,6 +687,21 @@ def _submit_with_flaresolverr(
                 return "error", "已通过 FlareSolverr 验证，但提交签到请求失败，可手动重试。"
 
             status, message = attendance_response(api_response)
+            if status == "already":
+                try:
+                    home = httpx.get(
+                        ORIGIN + "/",
+                        headers=_attendance_headers(cookie_header, ua),
+                        follow_redirects=True,
+                        timeout=10,
+                    )
+                    if home.is_success:
+                        status, message = attendance_response(
+                            api_response,
+                            current_drumsticks=extract_drumsticks_from_html(home.text),
+                        )
+                except httpx.RequestError:
+                    pass
             if status != "blocked":
                 return status, message
 
@@ -655,13 +710,15 @@ def _submit_with_flaresolverr(
             cookie_items = [
                 {"name": name, "value": value} for name, value in account_cookies.items()
             ]
+            page_drumsticks: int | None = None
             if cookie_items:
-                _flaresolverr_request(
+                auth_home = _flaresolverr_request(
                     options,
                     ORIGIN + "/",
                     session_id=session_id,
                     cookies=cookie_items,
                 )
+                page_drumsticks = extract_drumsticks_from_html(str(auth_home.get("response", "")))
             post_solution = _flaresolverr_request(
                 options,
                 f"{ORIGIN}/api/attendance?random={'true' if account.mode == 'random' else 'false'}",
@@ -679,7 +736,8 @@ def _submit_with_flaresolverr(
                     post_solution["status"],
                     headers=post_headers,
                     text=unwrap_browser_json_body(post_solution["response"]),
-                )
+                ),
+                current_drumsticks=page_drumsticks,
             )
     except _FlareChallengeError as exc:
         return "blocked", str(exc)
@@ -730,7 +788,9 @@ def blocked_response(response: httpx.Response) -> tuple[Status, str] | None:
     return None
 
 
-def attendance_response(response: httpx.Response) -> tuple[Status, str]:
+def attendance_response(
+    response: httpx.Response, *, current_drumsticks: int | None = None
+) -> tuple[Status, str]:
     if blocked := blocked_response(response):
         return blocked
     try:
@@ -742,13 +802,34 @@ def attendance_response(response: httpx.Response) -> tuple[Status, str]:
         (data[key] for key in ("message", "msg", "info") if isinstance(data.get(key), str)),
         "",
     )
+    raw_current = data.get("current", data.get("total", data.get("coin")))
+    current = (
+        raw_current
+        if type(raw_current) is int and raw_current >= 0
+        else (
+            current_drumsticks
+            if type(current_drumsticks) is int and current_drumsticks >= 0
+            else None
+        )
+    )
     if response.is_success and data.get("success") is True:
         gain = data.get("gain", data.get("amount"))
         if type(gain) is int and gain >= 0:
+            if type(raw_current) is int and raw_current >= 0:
+                return "success", f"签到成功，获得 {gain} 个鸡腿，当前共有 {raw_current} 个鸡腿。"
+            if current is not None:
+                return (
+                    "success",
+                    f"签到成功，获得 {gain} 个鸡腿，当前共有 {current + gain} 个鸡腿。",
+                )
             return "success", f"签到成功，获得 {gain} 个鸡腿。"
+        if current is not None:
+            return "success", f"签到成功，当前共有 {current} 个鸡腿。"
         return "success", "签到成功。"
     # NodeSeek can return HTTP 500 when another client already signed in today.
     if any(text in message for text in ("已完成签到", "已经签到", "已签到")):
+        if current is not None:
+            return "already", f"当日已签到，当前共有 {current} 个鸡腿。"
         return "already", "当日已签到。"
     needs_login = "USER NOT FOUND" in message.upper() or any(
         text in message for text in ("未登录", "请先登录", "请登录")

@@ -24,6 +24,7 @@ from tg_butler.nodeseek import (
     Status,
     attendance_response,
     blocked_response,
+    extract_drumsticks_from_text,
     is_blocked_body,
 )
 
@@ -318,6 +319,12 @@ def _browser_checkin(
                 return blocked
             return "error", f"NodeSeek 页面加载失败（HTTP {response.status}）。"
 
+        try:
+            page_text = page.inner_text("body")
+        except Exception:
+            page_text = ""
+        page_drumsticks = extract_drumsticks_from_text(page_text)
+
         result = page.evaluate(
             """async ({origin, random}) => {
                 if (location.origin !== origin) throw Error("NodeSeek origin changed");
@@ -340,7 +347,8 @@ def _browser_checkin(
             {"origin": ORIGIN, "random": mode == "random"},
         )
         return attendance_response(
-            httpx.Response(result["status"], headers=result["headers"], text=result["text"])
+            httpx.Response(result["status"], headers=result["headers"], text=result["text"]),
+            current_drumsticks=page_drumsticks,
         )
 
 
