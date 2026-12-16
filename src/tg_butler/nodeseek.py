@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 from datetime import datetime, time
 from pathlib import Path
 from typing import Literal
@@ -24,7 +25,7 @@ from tg_butler.menu import atomic_write
 ORIGIN = "https://www.nodeseek.com"
 SITE_ZONE = ZoneInfo("Asia/Shanghai")
 COMPLETED = {"success", "already"}
-Status = Literal["pending", "success", "already", "error"]
+Status = Literal["pending", "success", "already", "error", "blocked", "login_required"]
 
 
 class AccountSettings(StrictModel):
@@ -32,6 +33,7 @@ class AccountSettings(StrictModel):
     enabled: bool = True
     at: str = "08:00"
     mode: Literal["fixed", "random"] = "fixed"
+    login_method: Literal["cookie", "browser"] = "cookie"
     cookie: SecretStr = SecretStr("")
 
     @field_validator("name", mode="before")
@@ -78,6 +80,7 @@ class Attendance(StrictModel):
 
 class SavedAccount(AccountSettings):
     last: Attendance | None = None
+    browser_ready: bool = False
 
     @field_serializer("cookie", when_used="json")
     def serialize_cookie(self, cookie: SecretStr) -> str:
@@ -106,8 +109,24 @@ def submit_attendance(account: AccountSettings) -> tuple[Status, str]:
     except httpx.RequestError:
         return "error", "连接 NodeSeek 失败，签到结果未确认，可手动重试。"
 
-    if response.headers.get("cf-mitigated") == "challenge":
-        return "error", "NodeSeek 要求浏览器验证，请在浏览器完成签到。"
+    return attendance_response(response)
+
+
+def blocked_response(response: httpx.Response) -> tuple[Status, str] | None:
+    if response.headers.get("cf-mitigated", "").lower() == "challenge":
+        ray = response.headers.get("cf-ray", "")
+        detail = f"（Cloudflare Ray ID {ray}）" if re.fullmatch(r"[a-zA-Z0-9-]{1,100}", ray) else ""
+        return "blocked", "NodeSeek 要求浏览器验证，请重新打开浏览器会话处理。" + detail
+    if response.status_code == 403:
+        return "blocked", "NodeSeek 拒绝了请求，请在浏览器检查登录或验证状态。"
+    if response.status_code == 429:
+        return "error", "NodeSeek 请求过于频繁，请稍后重试。"
+    return None
+
+
+def attendance_response(response: httpx.Response) -> tuple[Status, str]:
+    if blocked := blocked_response(response):
+        return blocked
     try:
         data = response.json()
     except ValueError:
@@ -129,9 +148,7 @@ def submit_attendance(account: AccountSettings) -> tuple[Status, str]:
         text in message for text in ("未登录", "请先登录", "请登录")
     )
     if response.status_code == 401 or response.is_redirect or needs_login:
-        return "error", "NodeSeek 登录会话可能已失效，请更新 Cookie。"
-    if response.status_code == 403:
-        return "error", "NodeSeek 拒绝了服务器请求，请在浏览器检查登录或验证状态。"
+        return "login_required", "NodeSeek 登录会话已失效，请重新登录或更新 Cookie。"
     return "error", f"NodeSeek 未确认签到（HTTP {response.status_code}），可手动重试。"
 
 
@@ -157,6 +174,13 @@ class NodeSeekAccounts:
             raise ValueError("无效的 NodeSeek 账号 ID")
         return FileLock(str(self.path.with_suffix(f".{account_id}.lock")), mode=0o600, timeout=0)
 
+    def _profile(self, account_id: str) -> Path:
+        base = self.path.parent / "nodeseek-browser"
+        profile = base / account_id
+        if base.is_symlink() or profile.is_symlink():
+            raise ValueError("NodeSeek 浏览器会话目录不能使用符号链接")
+        return profile
+
     def list(self) -> list[dict]:
         with self.lock:
             return [
@@ -172,14 +196,17 @@ class NodeSeekAccounts:
             if account_id is not None and existing is None:
                 raise ValueError("NodeSeek 账号不存在，请刷新列表")
             cookie = options.cookie
-            if not cookie.get_secret_value():
-                if existing is None:
+            if options.login_method == "browser":
+                cookie = SecretStr("")
+            elif not cookie.get_secret_value():
+                if existing is None or not existing.cookie.get_secret_value():
                     raise ValueError("添加账号需要 NodeSeek 登录 Cookie")
                 cookie = existing.cookie
             records[key] = SavedAccount(
                 **options.model_dump(exclude={"cookie"}),
                 cookie=cookie,
                 last=existing.last if existing else None,
+                browser_ready=bool(existing and existing.browser_ready),
             )
             self._write(records)
 
@@ -188,7 +215,26 @@ class NodeSeekAccounts:
             records = self._records()
             if records.pop(account_id, None) is None:
                 raise ValueError("NodeSeek 账号不存在，请刷新列表")
+            profile = self._profile(account_id)
+            if profile.is_dir():
+                shutil.rmtree(profile)
             self._write(records)
+
+    def login(self, account_id: str) -> None:
+        from tg_butler.nodeseek_browser import login_in_browser
+
+        login_lock = FileLock(str(self.path.with_suffix(".browser-login.lock")), timeout=0)
+        with login_lock, self._account_lock(account_id):
+            with self.lock:
+                records = self._records()
+                account = records.get(account_id)
+                if not account or account.login_method != "browser":
+                    raise ValueError("请先在网页添加使用浏览器登录的 NodeSeek 账号")
+            login_in_browser(self._profile(account_id))
+            with self.lock:
+                records = self._records()
+                records[account_id].browser_ready = True
+                self._write(records)
 
     def run(self, account_id: str, *, scheduled: bool = False) -> Attendance | None:
         with self._account_lock(account_id):
@@ -206,17 +252,28 @@ class NodeSeekAccounts:
                     due = account.enabled and now.time() >= time(*time_parts(account.at))
                     if not due or attempted_today:
                         return None
+                if account.login_method == "browser" and not account.browser_ready:
+                    if scheduled:
+                        return None
+                    raise ValueError("请先完成此 NodeSeek 账号的浏览器登录")
                 if last and attempted_today and last.status in COMPLETED:
                     return last
                 account.last = Attendance(
                     attempted_at=now, status="pending", message="签到结果尚未确认，可手动重试。"
                 )
                 self._write(records)
-            status, message = submit_attendance(account)
+            if account.login_method == "browser":
+                from tg_butler.nodeseek_browser import browser_attendance
+
+                status, message = browser_attendance(self._profile(account_id), account.mode)
+            else:
+                status, message = submit_attendance(account)
             last = Attendance(attempted_at=now, status=status, message=message)
             with self.lock:
                 records = self._records()
                 records[account_id].last = last
+                if status in {"blocked", "login_required"}:
+                    records[account_id].browser_ready = False
                 self._write(records)
             return last
 

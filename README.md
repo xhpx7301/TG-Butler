@@ -424,13 +424,27 @@ sudo -u tgbutler /opt/tg-butler/.venv/bin/tg-butler --config /opt/tg-butler/conf
 
 打开网页后台侧栏的 **NodeSeek**，点击 **添加账号**。每个 NodeSeek 账号都可以单独选择签到时间、固定 5 个鸡腿或随机鸡腿，并开启或关闭自动签到。
 
-1. 在浏览器登录一个 NodeSeek 账号。打开开发者工具的 **网络（Network）** 面板，刷新 `www.nodeseek.com`，点开该站点的一条请求，在 **请求标头（Request Headers）** 中复制 `Cookie` 的值。
-2. 从 HTTPS 或 SSH 隧道访问 TG-Butler 网页，在 NodeSeek 页面填写账号备注并粘贴该 Cookie，然后保存。也可只填写对应的 `session=…` 或 `token=…`。
-3. 用另一个浏览器个人资料登录第二个 NodeSeek 账号，重复前两步。为每个账号点一次 **立即签到**，即可在各自的卡片中确认签到结果。
+### 使用 NodeSeek 账号密码登录
+
+浏览器登录适用于 Debian 原生部署。首次使用前安装依赖：
+
+```bash
+sudo apt-get install --no-install-recommends chromium xvfb xauth x11vnc novnc websockify tigervnc-tools fonts-noto-cjk
+sudo -u tgbutler /opt/tg-butler/.venv/bin/pip install '/opt/tg-butler[nodeseek-browser]'
+```
+
+1. 在 TG-Butler 网页添加账号，登录方式选择 **在服务器浏览器登录账号**。保存后在账号卡片点 **浏览器登录**。
+2. 把弹窗中的 SSH 命令复制到**自己的电脑终端**，将其中的 `SSH主机` 替换成服务器地址或 SSH 别名。通过终端显示的本地地址和本次连接密码打开 Chromium。连接只通过 SSH 转发，无需开放 VNC 端口。
+3. 在 Chromium 打开的 NodeSeek 官网输入该论坛的账号密码，完成 Cloudflare 验证以及站点要求的两步验证。登录成功后关闭 Chromium 窗口（`Ctrl+Shift+W`）。终端提示会话已保存后，回 TG-Butler 点 **刷新结果**，再点 **立即签到**。
+4. 为第二个账号重复以上步骤。每个账号使用单独的服务器浏览器资料。TG-Butler 只使用该浏览器会话，NodeSeek 密码直接提交给论坛官网。
+
+遇到 Cloudflare 验证或登录失效时，该账号会暂停自动签到。在账号卡片点 **浏览器登录** 重新完成验证，再手动签到确认。若正常使用的服务器浏览器仍被站点拦截，需要由 NodeSeek 放行。
+
+旧账号也可继续使用 **使用已有 Cookie**。从已登录的 NodeSeek 请求标头复制 Cookie，只需包含该站的 `session=…` 或 `token=…`。该方式依赖服务器能够直接访问 NodeSeek。
 
 自动任务由网页后台执行，默认在北京时间 08:00 签到。若后台在预定时间停止，当天重新启动后会尝试补签。每个账号每天自动尝试一次，失败后可手动重试。通过手机或油猴脚本签到后，NodeSeek 返回的当天已签到也算完成。
 
-Cookie 可能随退出登录或会话到期而失效，可在账号设置中更新。若服务器遇到 NodeSeek 的浏览器验证，可在浏览器完成当天签到。登录凭据与最近一次结果保存在安装目录的私有文件 `data/nodeseek.json`。该文件含登录信息，项目的网页备份不会打包它，迁移后需重新添加 NodeSeek 账号。
+账号设置与最近一次结果保存在 `data/nodeseek.json`，浏览器会话保存在 `data/nodeseek-browser/`。这两处数据含登录信息，网页备份不包含它们，迁移后需重新添加账号。
 
 ## 数据、通知与运行边界
 

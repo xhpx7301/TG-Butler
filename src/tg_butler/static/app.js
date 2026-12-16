@@ -3519,13 +3519,24 @@ function closeNodeSeekEditor() {
   $("nodeseek-editor").hidden = true;
 }
 
+function updateNodeSeekLoginFields() {
+  const form = $("nodeseek-form");
+  const usesCookie = form.elements.login_method.value === "cookie";
+  $("nodeseek-cookie-field").hidden = !usesCookie;
+  form.elements.cookie.disabled = !usesCookie;
+  form.elements.cookie.required = usesCookie && form.dataset.requiresCookie === "true";
+}
+
 function editNodeSeekAccount(account) {
   const form = $("nodeseek-form");
   form.reset();
   form.dataset.accountId = account?.id || "";
+  form.dataset.requiresCookie = String(account?.login_method !== "cookie");
   if (account) fill("nodeseek-form", account);
-  form.elements.cookie.required = !account;
-  form.elements.cookie.placeholder = account ? "已保存，会话更新时重新填写" : "session=… 或 token=…";
+  form.elements.cookie.placeholder = account?.login_method === "cookie"
+    ? "已保存，会话更新时重新填写"
+    : "session=… 或 token=…";
+  updateNodeSeekLoginFields();
   $("nodeseek-editor-title").textContent = account ? "编辑 NodeSeek 账号" : "添加 NodeSeek 账号";
   $("nodeseek-editor").hidden = false;
   form.elements.name.focus();
@@ -3539,6 +3550,8 @@ async function loadNodeSeek() {
     success: ["签到成功", "ok"],
     already: ["已签到", "ok"],
     error: ["签到失败", "err"],
+    blocked: ["待浏览器验证", "warn"],
+    login_required: ["待重新登录", "warn"],
   };
   const stamp = new Intl.DateTimeFormat("zh-CN", {
     timeZone: "Asia/Shanghai",
@@ -3556,11 +3569,14 @@ async function loadNodeSeek() {
     const card = $("nodeseek-account-template").content.cloneNode(true);
     const find = (key) => card.querySelector("[data-nodeseek-" + key + "]");
     const mode = account.mode === "random" ? "随机鸡腿" : "固定 5 个鸡腿";
+    const usesBrowser = account.login_method === "browser";
+    const browserNeeded = usesBrowser && !account.browser_ready;
     find("name").textContent = account.name;
     find("plan").textContent = account.enabled
       ? `每天 ${account.at} · ${mode}`
       : `自动签到已关闭 · ${mode}`;
-    const [label, tone] = statusMeta[account.last?.status] || ["尚未签到", "neutral"];
+    const [label, tone] = statusMeta[account.last?.status]
+      || (browserNeeded ? ["待浏览器登录", "warn"] : ["尚未签到", "neutral"]);
     find("status").className = "badge-chip " + tone;
     find("status").textContent = label;
     if (account.last) {
@@ -3570,15 +3586,30 @@ async function loadNodeSeek() {
 
     const path = "nodeseek/accounts/" + account.id;
     const run = find("run");
+    run.disabled = browserNeeded;
     run.addEventListener("click", () => withLoading(run, async () => {
       const result = await api(path + "/run", {});
       await loadNodeSeek();
-      toast(result.message, result.status === "error" ? "error" : "success");
+      toast(result.message, ["success", "already"].includes(result.status) ? "success" : "error");
     }));
+    const login = find("login");
+    login.hidden = !usesBrowser;
+    login.addEventListener("click", () => {
+      const guide = document.createElement("p");
+      guide.textContent = "在电脑终端运行此命令，把 SSH主机 替换成部署 TG-Butler 的服务器。随后打开终端显示的本地浏览器连接，在 NodeSeek 官网输入账号密码并完成验证。";
+      const command = document.createElement("input");
+      command.readOnly = true;
+      command.setAttribute("aria-label", "打开服务器浏览器的 SSH 命令");
+      command.value = 'ssh -o ExitOnForwardFailure=yes -t -L 127.0.0.1:15900:127.0.0.1:15900 SSH主机 '
+        + '"sudo -u tgbutler /opt/tg-butler/.venv/bin/tg-butler --config /opt/tg-butler/config.yaml '
+        + `nodeseek-login ${account.id}"`;
+      command.addEventListener("focus", () => command.select());
+      openModal({ title: "登录 NodeSeek 官网", bodyNodes: [guide, command], hideFooter: true });
+    });
     find("edit").addEventListener("click", () => editNodeSeekAccount(account));
     const remove = find("remove");
     remove.addEventListener("click", () => withLoading(remove, async () => {
-      if (!await modalConfirm("移除 NodeSeek 账号", `移除「${account.name}」及服务器上保存的 Cookie？`, {
+      if (!await modalConfirm("移除 NodeSeek 账号", `移除「${account.name}」及服务器上保存的登录会话？`, {
         confirmText: "移除账号",
         danger: true,
       })) return;
@@ -3594,6 +3625,7 @@ async function loadNodeSeek() {
 bindButton("nodeseek-add", () => editNodeSeekAccount(null));
 bindButton("nodeseek-refresh", loadNodeSeek);
 bindButton("nodeseek-cancel", closeNodeSeekEditor);
+$("nodeseek-form").elements.login_method.addEventListener("change", updateNodeSeekLoginFields);
 bindForm("nodeseek-form", async (values, form) => {
   const id = form.dataset.accountId;
   const result = await api(id ? "nodeseek/accounts/" + id : "nodeseek/accounts", {

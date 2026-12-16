@@ -77,25 +77,57 @@ def test_failed_attempt_can_be_retried_manually_without_racing_the_scheduler(tmp
 
 
 @pytest.mark.parametrize(
-    ("response", "message"),
+    ("response", "expected", "message"),
     [
-        (httpx.Response(403, headers={"cf-mitigated": "challenge"}), "浏览器验证"),
-        (httpx.Response(500, json={"message": "USER NOT FOUND"}), "更新 Cookie"),
+        (httpx.Response(403, headers={"cf-mitigated": "challenge"}), "blocked", "浏览器验证"),
+        (httpx.Response(500, json={"message": "USER NOT FOUND"}), "login_required", "更新 Cookie"),
         (
             httpx.Response(200, json={"success": False, "message": "secret-from-response"}),
+            "error",
             "HTTP 200",
         ),
     ],
 )
-def test_failed_response_never_echoes_remote_body(response, message, monkeypatch):
+def test_failed_response_never_echoes_remote_body(response, expected, message, monkeypatch):
     request = Mock(return_value=response)
     monkeypatch.setattr("tg_butler.nodeseek.httpx.post", request)
     account = AccountSettings(name="账号", cookie="Cookie: session=test; other=unused")
 
     status, description = submit_attendance(account)
 
-    assert status == "error"
+    assert status == expected
     assert message in description
     assert "secret-from-response" not in description
     assert request.call_args.kwargs["headers"]["Cookie"] == "session=test"
     assert request.call_args.kwargs["follow_redirects"] is False
+
+
+def test_browser_login_profiles_are_isolated_and_challenge_pauses_account(tmp_path, monkeypatch):
+    accounts = NodeSeekAccounts(tmp_path)
+    accounts.save(AccountSettings(name="主账号", login_method="browser", at="00:00"))
+    accounts.save(AccountSettings(name="备用账号", login_method="browser", at="00:00"))
+    first, second = accounts.list()
+    login = Mock()
+    attend = Mock(side_effect=[("blocked", "需要浏览器验证"), ("success", "签到成功")])
+    monkeypatch.setattr("tg_butler.nodeseek_browser.login_in_browser", login)
+    monkeypatch.setattr("tg_butler.nodeseek_browser.browser_attendance", attend)
+
+    accounts.run_due()
+    attend.assert_not_called()
+    assert all(not account["browser_ready"] for account in accounts.list())
+
+    accounts.login(first["id"])
+    accounts.login(second["id"])
+    profiles = [call.args[0] for call in login.call_args_list]
+    assert profiles == [tmp_path / "nodeseek-browser" / row["id"] for row in (first, second)]
+    accounts.run_due()
+    first, second = accounts.list()
+    assert [call.args[0] for call in attend.call_args_list] == profiles
+    assert first["last"]["status"] == "blocked"
+    assert not first["browser_ready"]
+    assert second["last"]["status"] == "success"
+    assert second["browser_ready"]
+    with pytest.raises(ValueError, match="请先完成"):
+        accounts.run(first["id"])
+    accounts.login(first["id"])
+    assert accounts.list()[0]["browser_ready"]

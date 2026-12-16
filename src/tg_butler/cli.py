@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import os
+import signal
 import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -19,6 +20,7 @@ from tg_butler.config import (
     load_notification_credentials,
     load_settings,
 )
+from tg_butler.nodeseek import NodeSeekAccounts
 from tg_butler.store import Store
 from tg_butler.summary import send_daily
 
@@ -112,6 +114,8 @@ def main() -> None:
     members.add_argument("--account", default="default")
     summary = commands.add_parser("summary", help="发送指定日期摘要；每群每天只尝试一次")
     summary.add_argument("--date", type=date.fromisoformat)
+    nodeseek = commands.add_parser("nodeseek-login", help="打开独立 Chromium 会话登录 NodeSeek")
+    nodeseek.add_argument("account_id", help="网页 NodeSeek 账号卡片中的账号编号")
     args = parser.parse_args()
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -121,8 +125,18 @@ def main() -> None:
     logging.getLogger("httpcore").setLevel(logging.WARNING)
     logging.getLogger("telethon").setLevel(logging.WARNING)
     logging.getLogger("apscheduler").setLevel(logging.WARNING)
+    if args.command == "nodeseek-login" and os.name != "nt":
+        def stop_login(signum, frame):
+            raise KeyboardInterrupt
+
+        signal.signal(signal.SIGHUP, stop_login)
+        signal.signal(signal.SIGTERM, stop_login)
     try:
-        asyncio.run(execute(args))
+        if args.command == "nodeseek-login":
+            data = args.config.resolve().parent / "data"
+            NodeSeekAccounts(data).login(args.account_id)
+        else:
+            asyncio.run(execute(args))
     except KeyboardInterrupt:
         pass
     except Exception as exc:

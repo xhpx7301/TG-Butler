@@ -384,6 +384,7 @@
                 </div>
                 <div class="form-actions">
                   <button type="button" class="btn-primary btn-sm" data-nodeseek-run>立即签到</button>
+                  <button type="button" class="btn-secondary btn-sm" data-nodeseek-login hidden>浏览器登录</button>
                   <button type="button" class="btn-secondary btn-sm" data-nodeseek-edit>设置</button>
                   <button type="button" class="btn-danger-soft btn-sm" data-nodeseek-remove>移除</button>
                 </div>
@@ -413,7 +414,13 @@
                   <span>启用每日自动签到</span>
                   <input name="enabled" type="checkbox" checked>
                 </label>
-                <label class="span-2">NodeSeek 登录 Cookie
+                <label>登录方式
+                  <select name="login_method">
+                    <option value="browser">在服务器浏览器登录账号</option>
+                    <option value="cookie">使用已有 Cookie</option>
+                  </select>
+                </label>
+                <label id="nodeseek-cookie-field" class="span-2" hidden>NodeSeek 登录 Cookie
                   <input name="cookie" type="password" maxlength="8192" autocomplete="new-password">
                   <small>在已登录的浏览器里，从 NodeSeek 请求的 Request Headers 复制 Cookie。为两个账号分别复制。</small>
                 </label>
