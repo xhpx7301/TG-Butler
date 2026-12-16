@@ -26,7 +26,18 @@ from tg_butler.admin import AdminStore, web_options
 from tg_butler.config import NotificationCredentials, Settings, load_settings
 from tg_butler.media_log import read_media_log_lines, read_media_runtime
 from tg_butler.menu import configuration_lock, save_credentials, save_settings
-from tg_butler.nodeseek import AccountSettings, NodeSeekAccounts
+from tg_butler.nodeseek import (
+    COMPLETED as NODESEEK_COMPLETED,
+)
+from tg_butler.nodeseek import (
+    AccountSettings,
+    NodeSeekAccounts,
+    NodeSeekRequestSettings,
+    RequestServiceError,
+    browser_environment_status,
+    flaresolverr_health,
+    probe_nodeseek_access,
+)
 from tg_butler.store import Store
 from tg_butler.summary import check_connection, list_models, send_test_daily
 from tg_butler.web_telegram import TelegramGateway
@@ -151,9 +162,33 @@ def create_app(config: Path, *, control=system_control) -> Flask:
 
     from tg_butler.backup import backup_dir, create_backup, prune_backups, read_schedule
 
+    def notify_nodeseek(account_name: str, result) -> None:
+        env_values = dotenv_values(root / ".env")
+        token = str(
+            env_values.get("TG_MONITOR_BOT_TOKEN") or env_values.get("TG_BOT_TOKEN") or ""
+        ).strip()
+        chat_id = str(
+            env_values.get("TG_MONITOR_NOTIFY_CHAT_ID") or env_values.get("TG_NOTIFY_CHAT_ID") or ""
+        ).strip()
+        if not token or not chat_id or token.startswith("replace_with_"):
+            return
+        icon = "✅" if result.status in NODESEEK_COMPLETED else "⚠️"
+        text = f"{icon} NodeSeek 签到通知（{account_name}）\n{result.message}"
+        import httpx
+
+        httpx.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            json={
+                "chat_id": chat_id,
+                "text": text,
+                "link_preview_options": {"is_disabled": True},
+            },
+            timeout=15,
+        )
+
     web_scheduler = BackgroundScheduler(timezone="UTC")
     app.extensions["web_scheduler"] = web_scheduler
-    nodeseek = NodeSeekAccounts(root / "data")
+    nodeseek = NodeSeekAccounts(root / "data", on_notify=notify_nodeseek)
     web_scheduler.add_job(
         nodeseek.run_due,
         "interval",
@@ -252,7 +287,7 @@ def create_app(config: Path, *, control=system_control) -> Flask:
                 for item in exc.errors(include_input=False)
             ]
             return jsonify(error="请检查填写格式：" + "、".join(locations)), 400
-        if isinstance(exc, ValueError):
+        if isinstance(exc, (ValueError, RequestServiceError)):
             return jsonify(error=str(exc)), 400
         if isinstance(exc, Timeout):
             return jsonify(error="其他管理操作正在执行，请稍后重试"), 409
@@ -446,6 +481,57 @@ def create_app(config: Path, *, control=system_control) -> Flask:
     @protected
     def nodeseek_accounts():
         return jsonify(accounts=nodeseek.list())
+
+    @app.get("/api/nodeseek/settings")
+    @protected
+    def get_nodeseek_settings():
+        return jsonify(
+            settings=nodeseek.get_settings().model_dump(mode="json"),
+            environment=browser_environment_status(),
+        )
+
+    @app.post("/api/nodeseek/settings")
+    @protected
+    def save_nodeseek_settings():
+        saved = nodeseek.save_settings(NodeSeekRequestSettings.model_validate(request.get_json()))
+        return jsonify(
+            settings=saved.model_dump(mode="json"),
+            message="NodeSeek 请求与 Cloudflare 验证设置已保存。",
+        )
+
+    @app.post("/api/nodeseek/flaresolverr/test")
+    @protected
+    def test_nodeseek_flaresolverr():
+        body = request.get_json() or {}
+        if not isinstance(body, dict):
+            raise ValueError("请求格式无效")
+        url = str(body.get("url") or nodeseek.get_settings().flaresolverr.url)
+        return jsonify(flaresolverr_health(url))
+
+    @app.post("/api/nodeseek/probe")
+    @protected
+    def probe_nodeseek():
+        body = request.get_json() or {}
+        if not isinstance(body, dict):
+            raise ValueError("请求格式无效")
+        target = str(body.get("target", "nodeseek"))
+        mode = body.get("mode")
+        if mode is not None and mode not in {"requests", "cloudscraper", "flaresolverr"}:
+            raise ValueError("不支持的测试请求方式")
+        raw_settings = body.get("settings")
+        parsed = (
+            NodeSeekRequestSettings.model_validate(raw_settings)
+            if isinstance(raw_settings, dict)
+            else nodeseek.get_settings()
+        )
+        return jsonify(
+            probe_nodeseek_access(
+                parsed,
+                mode=mode or parsed.mode,
+                target=target,
+                lock_dir=root / "data",
+            )
+        )
 
     @app.post("/api/nodeseek/accounts", defaults={"account_id": None})
     @app.post("/api/nodeseek/accounts/<account_id>")

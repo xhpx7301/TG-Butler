@@ -5,7 +5,13 @@ import httpx
 import pytest
 from filelock import Timeout
 
-from tg_butler.nodeseek import SITE_ZONE, AccountSettings, NodeSeekAccounts, submit_attendance
+from tg_butler.nodeseek import (
+    SITE_ZONE,
+    AccountSettings,
+    NodeSeekAccounts,
+    NodeSeekRequestSettings,
+    submit_attendance,
+)
 
 
 def test_daily_schedule_keeps_accounts_independent_and_persists_last_attempt(tmp_path, monkeypatch):
@@ -131,3 +137,236 @@ def test_browser_login_profiles_are_isolated_and_challenge_pauses_account(tmp_pa
         accounts.run(first["id"])
     accounts.login(first["id"])
     assert accounts.list()[0]["browser_ready"]
+
+
+def test_request_settings_persist_and_validate_flaresolverr_url(tmp_path, monkeypatch):
+    monkeypatch.setenv("TG_BUTLER_FLARESOLVERR_URL", "http://flaresolverr:8191/v1/")
+    accounts = NodeSeekAccounts(tmp_path)
+    default = accounts.get_settings()
+    assert default.flaresolverr.url == "http://flaresolverr:8191/v1"
+    assert default.mode == "requests"
+
+    with pytest.raises(ValueError, match="HTTP"):
+        NodeSeekRequestSettings.model_validate({"flaresolverr": {"url": "ftp://127.0.0.1:8191/v1"}})
+    with pytest.raises(ValueError, match="HTTP"):
+        NodeSeekRequestSettings.model_validate(
+            {"flaresolverr": {"url": "http://user:pass@127.0.0.1:8191/v1"}}
+        )
+
+    custom = NodeSeekRequestSettings.model_validate(
+        {
+            "mode": "flaresolverr",
+            "notify_on": "failure",
+            "flaresolverr": {
+                "url": "http://127.0.0.1:8191/v1/",
+                "timeout_seconds": 90,
+                "wait_seconds": 3,
+                "disable_media": False,
+            },
+            "cloudscraper": {
+                "connect_timeout_seconds": 8,
+                "read_timeout_seconds": 30,
+                "challenge_delay_seconds": 4,
+            },
+            "browser": {
+                "timeout_seconds": 75,
+                "wait_seconds": 5,
+                "disable_media": True,
+            },
+        }
+    )
+    accounts.save_settings(custom)
+    reloaded = NodeSeekAccounts(tmp_path).get_settings()
+    assert reloaded == custom
+
+
+def test_cloudflare_body_and_ray_id_detection():
+    from tg_butler.nodeseek import blocked_response
+
+    html = (
+        "<html><title>Just a moment...</title>"
+        "<body>Enable JavaScript and cookies to continue</body></html>"
+    )
+    resp = httpx.Response(200, headers={"cf-ray": "9a1b2c3d4e5f-NRT"}, text=html)
+    blocked = blocked_response(resp)
+    assert blocked is not None
+    assert blocked[0] == "blocked"
+    assert "Cloudflare Ray ID 9a1b2c3d4e5f-NRT" in blocked[1]
+
+    rate_limited = blocked_response(httpx.Response(429, headers={"cf-ray": "bad ray!"}))
+    assert rate_limited is not None
+    assert rate_limited[0] == "error"
+    assert "Ray ID" not in rate_limited[1]
+
+
+def test_cloudscraper_mode_solves_and_preserves_session_cookie(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    class FakeJar(dict):
+        def set(self, name, value, domain="", path="/"):
+            self[name] = value
+
+    class FakeScraper:
+        def __init__(self):
+            self.cookies = FakeJar()
+            self.calls = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url, **kwargs):
+            self.calls.append(("get", url, dict(self.cookies)))
+            self.cookies["cf_clearance"] = "cleared-token"
+            return SimpleNamespace(
+                status_code=200, headers={}, text="<html><title>NodeSeek</title></html>"
+            )
+
+        def post(self, url, **kwargs):
+            self.calls.append(("post", url, dict(self.cookies), kwargs.get("params")))
+            return SimpleNamespace(
+                status_code=200,
+                headers={},
+                text='{"success": true, "gain": 5}',
+            )
+
+    fake_scraper = FakeScraper()
+    fake_module = SimpleNamespace(create_scraper=Mock(return_value=fake_scraper))
+    fake_exc = SimpleNamespace(CloudflareException=type("CloudflareException", (Exception,), {}))
+    monkeypatch.setitem(sys.modules, "cloudscraper", fake_module)
+    monkeypatch.setitem(sys.modules, "cloudscraper.exceptions", fake_exc)
+
+    account = AccountSettings(
+        name="CS", request_mode="cloudscraper", mode="random", cookie="session=abc-123"
+    )
+    status, message = submit_attendance(account, NodeSeekRequestSettings(mode="requests"))
+    assert status == "success"
+    assert "5 个鸡腿" in message
+    assert fake_scraper.calls[1][2] == {"session": "abc-123", "cf_clearance": "cleared-token"}
+    assert fake_scraper.calls[1][3] == {"random": "true"}
+
+
+def test_flaresolverr_copies_clearance_then_falls_back_to_session_post(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_api(settings, req, timeout_seconds=None):
+        calls.append(req["cmd"])
+        if req["cmd"] == "sessions.create":
+            return {"status": "ok", "session": "sess-1"}
+        if req["cmd"] == "request.get":
+            return {
+                "status": "ok",
+                "solution": {
+                    "status": 200,
+                    "url": "https://www.nodeseek.com/",
+                    "response": "<html><title>NodeSeek</title></html>",
+                    "userAgent": "Mozilla/5.0 TestChrome",
+                    "cookies": [
+                        {
+                            "name": "cf_clearance",
+                            "value": "cf-val",
+                            "domain": ".nodeseek.com",
+                            "path": "/",
+                        }
+                    ],
+                },
+            }
+        if req["cmd"] == "request.post":
+            return {
+                "status": "ok",
+                "solution": {
+                    "status": 200,
+                    "url": "https://www.nodeseek.com/api/attendance?random=false",
+                    "response": '<html><body><pre>{"success": true, "gain": 5}</pre></body></html>',
+                },
+            }
+        if req["cmd"] == "sessions.destroy":
+            return {"status": "ok"}
+        raise AssertionError(req)
+
+    monkeypatch.setattr("tg_butler.nodeseek._flaresolverr_api_call", fake_api)
+    monkeypatch.setattr("tg_butler.nodeseek.check_browser_memory", lambda url: None)
+    httpx_post = Mock(
+        return_value=httpx.Response(403, headers={"cf-mitigated": "challenge"})
+    )
+    monkeypatch.setattr("tg_butler.nodeseek.httpx.post", httpx_post)
+
+    account = AccountSettings(name="Flare", cookie="session=user-sess")
+    settings = NodeSeekRequestSettings(mode="flaresolverr")
+    status, message = submit_attendance(account, settings, lock_dir=tmp_path)
+
+    assert status == "success"
+    assert "5 个鸡腿" in message
+    assert httpx_post.call_args.kwargs["headers"]["User-Agent"] == "Mozilla/5.0 TestChrome"
+    assert "cf_clearance=cf-val" in httpx_post.call_args.kwargs["headers"]["Cookie"]
+    assert "session=user-sess" in httpx_post.call_args.kwargs["headers"]["Cookie"]
+    assert calls == [
+        "sessions.create",
+        "request.get",
+        "request.get",
+        "request.post",
+        "sessions.destroy",
+    ]
+
+
+def test_probe_and_flaresolverr_health(tmp_path, monkeypatch):
+    from tg_butler.nodeseek import flaresolverr_health, probe_nodeseek_access
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url, **kwargs):
+            req = httpx.Request("GET", url)
+            if url == "http://127.0.0.1:8191/":
+                return httpx.Response(
+                    200,
+                    request=req,
+                    json={"msg": "FlareSolverr is ready!", "version": "3.3.21"},
+                )
+            return httpx.Response(
+                200, request=req, text="<html><title>Example Domain</title></html>"
+            )
+
+    monkeypatch.setattr("tg_butler.nodeseek.httpx.Client", FakeClient)
+    health = flaresolverr_health("http://127.0.0.1:8191/v1")
+    assert health["ok"] is True
+    assert health["version"] == "3.3.21"
+
+    probe = probe_nodeseek_access(
+        NodeSeekRequestSettings(mode="requests"),
+        mode="requests",
+        target="baseline",
+        lock_dir=tmp_path,
+    )
+    assert probe["ok"] is True
+    assert probe["title"] == "Example Domain"
+
+
+def test_scheduled_run_triggers_notification_on_failure(tmp_path, monkeypatch):
+    clock = Mock()
+    clock.now.return_value = datetime(2026, 12, 16, 8, 30, tzinfo=SITE_ZONE)
+    monkeypatch.setattr("tg_butler.nodeseek.datetime", clock)
+    monkeypatch.setattr(
+        "tg_butler.nodeseek.submit_attendance",
+        Mock(return_value=("blocked", "NodeSeek 要求浏览器验证")),
+    )
+    sent = []
+    accounts = NodeSeekAccounts(
+        tmp_path, on_notify=lambda name, res: sent.append((name, res.status))
+    )
+    accounts.save_settings(NodeSeekRequestSettings(notify_on="failure"))
+    accounts.save(AccountSettings(name="测试号", at="08:00", cookie="session=x"))
+
+    accounts.run_due()
+    assert sent == [("测试号", "blocked")]
+

@@ -2,11 +2,27 @@ services:
   tg-butler:
     build:
       context: .
+    environment:
+      TG_BUTLER_FLARESOLVERR_URL: http://flaresolverr:8191/v1
+    depends_on:
+      flaresolverr:
+        condition: service_started
     restart: unless-stopped
     ports:
       - "15678:15678"
     volumes:
       - tg-butler-state:/var/lib/tg-butler
+
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    environment:
+      LOG_LEVEL: info
+      TZ: Asia/Shanghai
+      TEST_URL: https://example.com
+    shm_size: 256m
+    expose:
+      - "8191"
+    restart: unless-stopped
 
 volumes:
   tg-butler-state:

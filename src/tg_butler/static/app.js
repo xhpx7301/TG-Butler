@@ -3514,6 +3514,21 @@ function resetCheckinsDraftFromState() {
   renderCheckinsWorkbench();
 }
 
+let nodeSeekSettingsState = {
+  mode: "requests",
+  notify_on: "off",
+  flaresolverr: { url: "http://127.0.0.1:8191/v1", timeout_seconds: 60, wait_seconds: 0, disable_media: true },
+  cloudscraper: { connect_timeout_seconds: 10, read_timeout_seconds: 25, challenge_delay_seconds: 5 },
+  browser: { timeout_seconds: 60, wait_seconds: 2, disable_media: false },
+};
+let nodeSeekEnvState = null;
+
+const NODESEEK_MODE_LABELS = {
+  requests: "普通 HTTPS",
+  cloudscraper: "cloudscraper",
+  flaresolverr: "FlareSolverr",
+};
+
 function closeNodeSeekEditor() {
   $("nodeseek-form").reset();
   $("nodeseek-editor").hidden = true;
@@ -3523,7 +3538,9 @@ function updateNodeSeekLoginFields() {
   const form = $("nodeseek-form");
   const usesCookie = form.elements.login_method.value === "cookie";
   $("nodeseek-cookie-field").hidden = !usesCookie;
+  $("nodeseek-request-mode-field").hidden = !usesCookie;
   form.elements.cookie.disabled = !usesCookie;
+  form.elements.request_mode.disabled = !usesCookie;
   form.elements.cookie.required = usesCookie && form.dataset.requiresCookie === "true";
 }
 
@@ -3533,6 +3550,7 @@ function editNodeSeekAccount(account) {
   form.dataset.accountId = account?.id || "";
   form.dataset.requiresCookie = String(account?.login_method !== "cookie");
   if (account) fill("nodeseek-form", account);
+  if (!account) form.elements.request_mode.value = "inherit";
   form.elements.cookie.placeholder = account?.login_method === "cookie"
     ? "已保存，会话更新时重新填写"
     : "session=… 或 token=…";
@@ -3542,8 +3560,108 @@ function editNodeSeekAccount(account) {
   form.elements.name.focus();
 }
 
-async function loadNodeSeek() {
-  const { accounts } = await api("nodeseek");
+function setNodeSeekFlareMediaMode(disableMedia) {
+  const light = $("ns-flare-light");
+  const full = $("ns-flare-full");
+  if (!light || !full) return;
+  light.classList.toggle("is-active", Boolean(disableMedia));
+  light.setAttribute("aria-pressed", String(Boolean(disableMedia)));
+  full.classList.toggle("is-active", !disableMedia);
+  full.setAttribute("aria-pressed", String(!disableMedia));
+}
+
+function updateNodeSeekFetcherHint() {
+  const mode = $("ns-fetcher-mode")?.value || "requests";
+  const hints = {
+    requests: "当前全局默认：普通 HTTPS 请求。最轻量，适合无验证或直连放行的环境。",
+    cloudscraper: "当前全局默认：cloudscraper 轻量请求。无需浏览器服务，可处理部分 JS 校验，但不保证通过 Turnstile。",
+    flaresolverr: "当前全局默认：FlareSolverr 浏览器请求。通过独立无头浏览器过盾并自动清理会话，内存占用相对较高。",
+  };
+  if ($("ns-fetcher-status")) {
+    $("ns-fetcher-status").textContent = hints[mode] || hints.requests;
+  }
+}
+
+function collectNodeSeekSettings() {
+  return {
+    mode: $("ns-fetcher-mode").value,
+    notify_on: $("ns-notify-on").value,
+    flaresolverr: {
+      url: $("ns-flare-url").value.trim(),
+      timeout_seconds: Number($("ns-flare-timeout").value),
+      wait_seconds: Number($("ns-flare-wait").value),
+      disable_media: $("ns-flare-light").getAttribute("aria-pressed") === "true",
+    },
+    cloudscraper: {
+      connect_timeout_seconds: Number($("ns-cs-connect").value),
+      read_timeout_seconds: Number($("ns-cs-read").value),
+      challenge_delay_seconds: Number($("ns-cs-delay").value),
+    },
+    browser: {
+      timeout_seconds: Number($("ns-browser-timeout").value),
+      wait_seconds: Number($("ns-browser-wait").value),
+      disable_media: $("ns-browser-disable-media").checked,
+    },
+  };
+}
+
+function renderNodeSeekEnv(env) {
+  const box = $("nodeseek-env-status");
+  if (!box || !env) return;
+  const pills = [];
+  const addPill = (text, tone) => {
+    const chip = document.createElement("span");
+    chip.className = "badge-chip " + tone;
+    chip.textContent = text;
+    pills.push(chip);
+  };
+  addPill(
+    env.browser_login_ready
+      ? "本地远程登录环境就绪"
+      : `远程登录缺少：${(env.missing_login || []).join("、")}`,
+    env.browser_login_ready ? "ok" : "warn",
+  );
+  addPill(
+    env.browser_checkin_ready
+      ? "本地 Chromium 签到就绪"
+      : `本地签到缺少：${(env.missing_checkin || []).join("、")}`,
+    env.browser_checkin_ready ? "ok" : "warn",
+  );
+  addPill(
+    env.cloudscraper_ready ? "cloudscraper 已就绪" : "cloudscraper 未安装",
+    env.cloudscraper_ready ? "ok" : "err",
+  );
+  box.replaceChildren(...pills);
+}
+
+function applyNodeSeekSettings(settings, environment) {
+  if (settings) {
+    nodeSeekSettingsState = settings;
+    $("ns-fetcher-mode").value = settings.mode || "requests";
+    $("ns-notify-on").value = settings.notify_on || "off";
+    const cs = settings.cloudscraper || {};
+    $("ns-cs-connect").value = cs.connect_timeout_seconds ?? 10;
+    $("ns-cs-read").value = cs.read_timeout_seconds ?? 25;
+    $("ns-cs-delay").value = cs.challenge_delay_seconds ?? 5;
+    const flare = settings.flaresolverr || {};
+    $("ns-flare-url").value = flare.url || "http://127.0.0.1:8191/v1";
+    $("ns-flare-timeout").value = flare.timeout_seconds ?? 60;
+    $("ns-flare-wait").value = flare.wait_seconds ?? 0;
+    setNodeSeekFlareMediaMode(flare.disable_media !== false);
+    const br = settings.browser || {};
+    $("ns-browser-timeout").value = br.timeout_seconds ?? 60;
+    $("ns-browser-wait").value = br.wait_seconds ?? 2;
+    $("ns-browser-disable-media").checked = Boolean(br.disable_media);
+    syncStateToggle($("ns-browser-disable-media"));
+    updateNodeSeekFetcherHint();
+  }
+  if (environment) {
+    nodeSeekEnvState = environment;
+    renderNodeSeekEnv(environment);
+  }
+}
+
+function renderNodeSeekAccounts(accounts) {
   const list = $("nodeseek-accounts");
   const statusMeta = {
     pending: ["结果未确认", "warn"],
@@ -3571,10 +3689,15 @@ async function loadNodeSeek() {
     const mode = account.mode === "random" ? "随机鸡腿" : "固定 5 个鸡腿";
     const usesBrowser = account.login_method === "browser";
     const browserNeeded = usesBrowser && !account.browser_ready;
+    const reqMode = account.request_mode || "inherit";
+    const effectiveMode = reqMode === "inherit" ? (nodeSeekSettingsState.mode || "requests") : reqMode;
+    const methodLabel = usesBrowser
+      ? "本地 Chromium 会话"
+      : `Cookie · ${reqMode === "inherit" ? `跟随全局（${NODESEEK_MODE_LABELS[effectiveMode] || effectiveMode}）` : (NODESEEK_MODE_LABELS[reqMode] || reqMode)}`;
     find("name").textContent = account.name;
     find("plan").textContent = account.enabled
-      ? `每天 ${account.at} · ${mode}`
-      : `自动签到已关闭 · ${mode}`;
+      ? `每天 ${account.at} · ${mode} · ${methodLabel}`
+      : `自动签到已关闭 · ${mode} · ${methodLabel}`;
     const [label, tone] = statusMeta[account.last?.status]
       || (browserNeeded ? ["待浏览器登录", "warn"] : ["尚未签到", "neutral"]);
     find("status").className = "badge-chip " + tone;
@@ -3604,7 +3727,14 @@ async function loadNodeSeek() {
         + '"sudo -u tgbutler /opt/tg-butler/.venv/bin/tg-butler --config /opt/tg-butler/config.yaml '
         + `nodeseek-login ${account.id}"`;
       command.addEventListener("focus", () => command.select());
-      openModal({ title: "登录 NodeSeek 官网", bodyNodes: [guide, command], hideFooter: true });
+      const nodes = [guide, command];
+      if (nodeSeekEnvState && !nodeSeekEnvState.browser_login_ready) {
+        const warn = document.createElement("p");
+        warn.className = "muted";
+        warn.textContent = `当前服务器缺少浏览器登录依赖：${nodeSeekEnvState.missing_login.join("、")}。`;
+        nodes.push(warn);
+      }
+      openModal({ title: "登录 NodeSeek 官网", bodyNodes: nodes, hideFooter: true });
     });
     find("edit").addEventListener("click", () => editNodeSeekAccount(account));
     const remove = find("remove");
@@ -3622,9 +3752,23 @@ async function loadNodeSeek() {
   }));
 }
 
+async function loadNodeSeek() {
+  const [{ accounts }, settingsData] = await Promise.all([
+    api("nodeseek"),
+    api("nodeseek/settings"),
+  ]);
+  applyNodeSeekSettings(settingsData.settings, settingsData.environment);
+  renderNodeSeekAccounts(accounts);
+}
+
 bindButton("nodeseek-add", () => editNodeSeekAccount(null));
 bindButton("nodeseek-refresh", loadNodeSeek);
 bindButton("nodeseek-cancel", closeNodeSeekEditor);
+bindButton("nodeseek-env-refresh", async () => {
+  const settingsData = await api("nodeseek/settings");
+  applyNodeSeekSettings(settingsData.settings, settingsData.environment);
+  toast("已刷新 NodeSeek 环境依赖状态。", "success");
+});
 $("nodeseek-form").elements.login_method.addEventListener("change", updateNodeSeekLoginFields);
 bindForm("nodeseek-form", async (values, form) => {
   const id = form.dataset.accountId;
@@ -3635,6 +3779,77 @@ bindForm("nodeseek-form", async (values, form) => {
   closeNodeSeekEditor();
   await loadNodeSeek();
   toast(result.message, "success");
+});
+
+$("ns-fetcher-mode")?.addEventListener("change", updateNodeSeekFetcherHint);
+$("ns-flare-light")?.addEventListener("click", () => setNodeSeekFlareMediaMode(true));
+$("ns-flare-full")?.addEventListener("click", () => setNodeSeekFlareMediaMode(false));
+
+bindForm("nodeseek-settings-form", async () => {
+  const result = await api("nodeseek/settings", collectNodeSeekSettings());
+  nodeSeekSettingsState = result.settings;
+  await loadNodeSeek();
+  toast(result.message, "success");
+});
+
+bindButton("ns-flare-test", async () => {
+  const result = await api("nodeseek/flaresolverr/test", {
+    url: $("ns-flare-url").value.trim(),
+  });
+  $("ns-flare-health").textContent = `版本 ${result.version}：${result.message}`;
+  toast(`FlareSolverr ${result.version} 连接成功。`, "success");
+});
+
+function formatProbeSummary(result) {
+  const parts = [
+    `${result.target_name} · ${NODESEEK_MODE_LABELS[result.mode] || result.mode}`,
+    `HTTP ${result.status_code}`,
+    `耗时 ${result.elapsed_ms} ms`,
+    `大小 ${result.response_bytes} B`,
+    `标题：${result.title}`,
+  ];
+  if (result.library_version) parts.push(`cloudscraper ${result.library_version}`);
+  if (result.peak_memory_mb) parts.push(`峰值内存 ${result.peak_memory_mb} MiB`);
+  if (result.cf_ray) parts.push(`Ray ID ${result.cf_ray}`);
+  return `${result.message}（${parts.join(" · ")}）`;
+}
+
+bindButton("ns-probe-cloudscraper", async () => {
+  const box = $("ns-probe-result");
+  box.hidden = false;
+  box.className = "nodeseek-probe-result muted";
+  box.textContent = "正在通过 cloudscraper 测试访问…";
+  try {
+    const result = await api("nodeseek/probe", {
+      mode: "cloudscraper",
+      target: $("ns-probe-target").value,
+      settings: collectNodeSeekSettings(),
+    });
+    box.className = `nodeseek-probe-result ${result.ok ? "is-ok" : "is-err"}`;
+    box.textContent = formatProbeSummary(result);
+    toast(result.message, result.ok ? "success" : "error");
+  } catch (error) {
+    box.className = "nodeseek-probe-result is-err";
+    box.textContent = error.message;
+    throw error;
+  }
+});
+
+bindButton("ns-probe-flare", async () => {
+  $("ns-flare-health").textContent = "正在通过 FlareSolverr 测试访问 NodeSeek…";
+  try {
+    const result = await api("nodeseek/probe", {
+      mode: "flaresolverr",
+      target: "nodeseek",
+      settings: collectNodeSeekSettings(),
+    });
+    const summary = formatProbeSummary(result);
+    $("ns-flare-health").textContent = summary;
+    toast(result.message, result.ok ? "success" : "error");
+  } catch (error) {
+    $("ns-flare-health").textContent = error.message;
+    throw error;
+  }
 });
 
 async function load({ preserveDirty = false } = {}) {

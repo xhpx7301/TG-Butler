@@ -106,6 +106,9 @@ main() {
     install -m 755 "$INSTALL_DIR/deploy/bu" /usr/local/bin/bu
     systemctl daemon-reload
     bash "$INSTALL_DIR/deploy/setup-web.sh"
+    # shellcheck source=/dev/null
+    . "$INSTALL_DIR/deploy/install-flaresolverr.sh"
+    deploy_flaresolverr
     if [[ "$NON_INTERACTIVE" -eq 1 ]]; then
         printf '\n环境已安装，网页已启动，监控任务尚未启动。现有配置与 data/ 已保留。\n'
         printf '网页默认监听 0.0.0.0:15678，可通过服务器 IP 访问；首次默认账号 pingzi / pingzi，已有管理员保留。请配置 HTTPS。\n'

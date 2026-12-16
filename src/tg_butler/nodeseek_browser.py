@@ -19,7 +19,13 @@ from tempfile import TemporaryDirectory
 import httpx
 
 from tg_butler.menu import atomic_write
-from tg_butler.nodeseek import ORIGIN, Status, attendance_response, blocked_response
+from tg_butler.nodeseek import (
+    ORIGIN,
+    Status,
+    attendance_response,
+    blocked_response,
+    is_blocked_body,
+)
 
 LOGIN_PAGE = ORIGIN + "/signIn.html"
 NOVNC_PORT = 15900
@@ -49,9 +55,14 @@ def _worker_command(action: str, profile: Path, *args: str) -> list[str]:
 
 
 def _run_worker(
-    action: str, profile: Path, *args: str, interactive: bool = False
+    action: str,
+    profile: Path,
+    *args: str,
+    interactive: bool = False,
+    timeout: int | None = None,
 ) -> subprocess.CompletedProcess:
     command = _worker_command(action, profile, *args)
+    wait_timeout = timeout if timeout is not None else (660 if interactive else 90)
     with subprocess.Popen(
         command,
         stdin=subprocess.DEVNULL,
@@ -61,7 +72,7 @@ def _run_worker(
         start_new_session=True,
     ) as worker:
         try:
-            output, _ = worker.communicate(timeout=660 if interactive else 45)
+            output, _ = worker.communicate(timeout=wait_timeout)
         except BaseException:
             with suppress(ProcessLookupError):
                 os.killpg(worker.pid, signal.SIGTERM)
@@ -81,9 +92,25 @@ def login_in_browser(profile: Path) -> None:
         raise RuntimeError("NodeSeek 浏览器登录未完成，请检查上方提示后重试。")
 
 
-def browser_attendance(profile: Path, mode: str) -> tuple[Status, str]:
+def browser_attendance(
+    profile: Path,
+    mode: str,
+    *,
+    timeout_seconds: int = 60,
+    wait_seconds: int = 2,
+    disable_media: bool = False,
+) -> tuple[Status, str]:
+    worker_timeout = max(45, int(timeout_seconds) + int(wait_seconds) + 20)
     try:
-        result = _run_worker("attend", profile, mode)
+        result = _run_worker(
+            "attend",
+            profile,
+            mode,
+            str(int(timeout_seconds)),
+            str(int(wait_seconds)),
+            "1" if disable_media else "0",
+            timeout=worker_timeout,
+        )
         if result.returncode == 0:
             status, message = json.loads(result.stdout)
             return status, message
@@ -166,7 +193,8 @@ def _interactive_login(profile: Path) -> None:
         ]
         chrome = [
             chromium, f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
-            "--disable-background-mode", "--window-size=1280,840", LOGIN_PAGE,
+            "--disable-background-mode", "--disable-blink-features=AutomationControlled",
+            "--window-size=1280,840", LOGIN_PAGE,
         ]
         with _process(vnc) as framebuffer, _process(proxy) as gateway, _process(chrome) as browser:
             _wait_until_listening(framebuffer, VNC_PORT)
@@ -183,7 +211,7 @@ def _interactive_login(profile: Path) -> None:
 
 
 @contextmanager
-def _context(profile: Path):
+def _context(profile: Path, *, disable_media: bool = False):
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:
@@ -192,9 +220,21 @@ def _context(profile: Path):
             executable_path=_command("chromium"),
             headless=False,
             chromium_sandbox=True,
-            args=["--restore-last-session"],
-            timeout=12000,
+            ignore_default_args=["--enable-automation"],
+            args=[
+                "--restore-last-session",
+                "--disable-blink-features=AutomationControlled",
+            ],
+            timeout=15000,
         )
+        if disable_media:
+            def _skip_media(route):
+                if route.request.resource_type in {"image", "media", "font"}:
+                    route.abort()
+                else:
+                    route.continue_()
+
+            context.route("**/*", _skip_media)
         try:
             yield context
         finally:
@@ -208,19 +248,76 @@ def _logged_in(context) -> bool:
     )
 
 
-def _browser_checkin(profile: Path, mode: str) -> tuple[Status, str]:
-    with _context(profile) as context:
+def _page_challenge_active(page, headers: dict | None = None) -> bool:
+    if headers and str(headers.get("cf-mitigated", "")).lower() == "challenge":
+        return True
+    try:
+        title = page.title() or ""
+        if "just a moment" in title.casefold():
+            return True
+        html = page.content() or ""
+    except Exception:
+        return True
+    return is_blocked_body(html)
+
+
+def _wait_for_cloudflare_clear(page, response, timeout_seconds: int) -> tuple[bool, dict]:
+    headers = dict(response.headers) if response is not None else {}
+    deadline = time.monotonic() + max(5, timeout_seconds - 10)
+    if not _page_challenge_active(page, headers):
+        return True, headers
+    while time.monotonic() < deadline:
+        time.sleep(1.0)
+        if not page.url.startswith(ORIGIN + "/"):
+            continue
+        # Once Chromium completes the CF JS challenge, it navigates and clears
+        # the interstitial HTML; response headers only reflect the initial hop.
+        if not _page_challenge_active(page, None):
+            return True, {}
+    return False, headers
+
+
+def _browser_checkin(
+    profile: Path,
+    mode: str,
+    timeout_seconds: int = 60,
+    wait_seconds: int = 2,
+    disable_media: bool = False,
+) -> tuple[Status, str]:
+    with _context(profile, disable_media=disable_media) as context:
         if not _logged_in(context):
             return "login_required", "NodeSeek 登录会话已失效，请重新打开浏览器登录。"
         page = context.pages[0] if context.pages else context.new_page()
-        response = page.goto(ORIGIN + "/", wait_until="domcontentloaded", timeout=14000)
+        nav_timeout = min(max(timeout_seconds, 15), 60) * 1000
+        response = page.goto(ORIGIN + "/", wait_until="domcontentloaded", timeout=nav_timeout)
         if response is None or not page.url.startswith(ORIGIN + "/"):
             return "error", "NodeSeek 页面未加载，请在浏览器检查连接。"
-        landing = httpx.Response(response.status, headers=response.headers)
-        if blocked := blocked_response(landing):
-            return blocked
-        if not landing.is_success:
+
+        cleared, headers = _wait_for_cloudflare_clear(page, response, timeout_seconds)
+        if not cleared:
+            landing = httpx.Response(response.status, headers=headers, text="")
+            if blocked := blocked_response(landing):
+                return blocked
+            return "blocked", "NodeSeek 触发 Cloudflare 浏览器验证，请重新打开浏览器会话处理。"
+
+        if wait_seconds > 0:
+            time.sleep(min(wait_seconds, 30))
+
+        try:
+            body_html = page.content()
+        except Exception:
+            body_html = ""
+        if is_blocked_body(body_html):
+            return "blocked", "NodeSeek 触发 Cloudflare 浏览器验证，请重新打开浏览器会话处理。"
+
+        if response.status == 429:
+            return blocked_response(httpx.Response(429, headers=response.headers))  # type: ignore[return-value]
+        if response.status >= 400 and headers:
+            landing = httpx.Response(response.status, headers=headers, text=body_html)
+            if blocked := blocked_response(landing):
+                return blocked
             return "error", f"NodeSeek 页面加载失败（HTTP {response.status}）。"
+
         result = page.evaluate(
             """async ({origin, random}) => {
                 if (location.origin !== origin) throw Error("NodeSeek origin changed");
@@ -228,7 +325,7 @@ def _browser_checkin(profile: Path, mode: str) -> tuple[Status, str]:
                     method: "POST",
                     credentials: "same-origin",
                     redirect: "manual",
-                    signal: AbortSignal.timeout(10000),
+                    signal: AbortSignal.timeout(15000),
                     headers: {"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"}
                 });
                 return {
@@ -254,7 +351,21 @@ def main() -> None:
             _interactive_login(Path(profile))
             print("NodeSeek 浏览器会话已保存。", flush=True)
         else:
-            print(json.dumps(_browser_checkin(Path(profile), *args)))
+            mode = args[0] if len(args) >= 1 else "fixed"
+            timeout_seconds = int(args[1]) if len(args) >= 2 else 60
+            wait_seconds = int(args[2]) if len(args) >= 3 else 2
+            disable_media = args[3] == "1" if len(args) >= 4 else False
+            print(
+                json.dumps(
+                    _browser_checkin(
+                        Path(profile),
+                        mode,
+                        timeout_seconds=timeout_seconds,
+                        wait_seconds=wait_seconds,
+                        disable_media=disable_media,
+                    )
+                )
+            )
     except (RuntimeError, ImportError, subprocess.TimeoutExpired) as exc:
         if action == "login":
             message = (

@@ -420,6 +420,15 @@
                     <option value="cookie">使用已有 Cookie</option>
                   </select>
                 </label>
+                <label id="nodeseek-request-mode-field" hidden>请求与过盾方式
+                  <select name="request_mode">
+                    <option value="inherit">跟随全局设置</option>
+                    <option value="requests">普通 HTTPS 请求</option>
+                    <option value="cloudscraper">cloudscraper 轻量请求</option>
+                    <option value="flaresolverr">FlareSolverr 浏览器请求</option>
+                  </select>
+                  <small>仅 Cookie 模式生效；遇到 Cloudflare 验证时可切换 FlareSolverr。</small>
+                </label>
                 <label id="nodeseek-cookie-field" class="span-2" hidden>NodeSeek 登录 Cookie
                   <input name="cookie" type="password" maxlength="8192" autocomplete="new-password">
                   <small>在已登录的浏览器里，从 NodeSeek 请求的 Request Headers 复制 Cookie。为两个账号分别复制。</small>
@@ -428,6 +437,125 @@
               <div class="form-actions">
                 <button type="submit" class="btn-primary">保存账号</button>
                 <button id="nodeseek-cancel" type="button" class="btn-secondary">取消</button>
+              </div>
+            </form>
+          </article>
+
+          <article class="card">
+            <div class="panel-head">
+              <div>
+                <h2>Cloudflare 验证与网页请求设置</h2>
+                <p class="muted">参考 HostWatch 请求体系适配：支持普通 HTTPS、cloudscraper 轻量请求与 FlareSolverr 浏览器验证。</p>
+              </div>
+              <div class="panel-controls">
+                <button id="nodeseek-env-refresh" type="button" class="btn-secondary btn-sm">检测环境依赖</button>
+              </div>
+            </div>
+
+            <form id="nodeseek-settings-form" class="form-stack">
+              <div class="form-grid">
+                <label>全局默认请求方式
+                  <select id="ns-fetcher-mode" name="mode">
+                    <option value="requests">普通 HTTPS 请求</option>
+                    <option value="cloudscraper">cloudscraper 轻量请求</option>
+                    <option value="flaresolverr">FlareSolverr 浏览器请求</option>
+                  </select>
+                  <small id="ns-fetcher-status">Cookie 账号默认使用的请求方式；小内存主机优先普通 HTTPS 或 cloudscraper，遇到 JS 验证再切换 FlareSolverr。</small>
+                </label>
+                <label>自动签到 Telegram 通知
+                  <select id="ns-notify-on" name="notify_on">
+                    <option value="off">不发送通知</option>
+                    <option value="failure">仅失败或需验证时通知</option>
+                    <option value="all">每次自动签到都通知</option>
+                  </select>
+                  <small>使用系统已保存的监控机器人凭据发送；未配置 Telegram 时自动跳过。</small>
+                </label>
+              </div>
+
+              <div class="two-col">
+                <div class="sub-card form-stack nodeseek-tool nodeseek-tool-cloudscraper">
+                  <div>
+                    <h3>cloudscraper · 轻量请求</h3>
+                    <p class="muted">内置 Python 解释器处理基础 Cloudflare JS 校验，无需启动浏览器；无法通过交互式 Turnstile 验证码。</p>
+                  </div>
+                  <div class="form-grid">
+                    <label>连接超时（秒）
+                      <input id="ns-cs-connect" name="cs_connect_timeout" type="number" min="1" max="30" step="1" value="10" required>
+                    </label>
+                    <label>读取超时（秒）
+                      <input id="ns-cs-read" name="cs_read_timeout" type="number" min="1" max="120" step="1" value="25" required>
+                    </label>
+                    <label>验证等待（秒）
+                      <input id="ns-cs-delay" name="cs_challenge_delay" type="number" min="0" max="15" step="1" value="5" required>
+                      <small>0 为自动识别等待时间，仅触发校验时使用。</small>
+                    </label>
+                    <label>测试目标
+                      <select id="ns-probe-target" name="probe_target">
+                        <option value="nodeseek">NodeSeek · 官网首页</option>
+                        <option value="baseline">公共 HTTPS 基准 · example.com</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div class="form-actions">
+                    <button id="ns-probe-cloudscraper" type="button" class="btn-secondary btn-sm">测试 cloudscraper 访问</button>
+                  </div>
+                  <div id="ns-probe-result" class="nodeseek-probe-result muted" role="status" aria-live="polite" hidden></div>
+                </div>
+
+                <div class="sub-card form-stack nodeseek-tool nodeseek-tool-flaresolverr">
+                  <div>
+                    <h3>FlareSolverr · 浏览器请求</h3>
+                    <p class="muted">通过独立无头浏览器处理 Cloudflare 验证与 Cookie 获取；每次签到自动建立并销毁临时会话。</p>
+                  </div>
+                  <div class="form-grid">
+                    <label class="span-2">FlareSolverr API 地址
+                      <input id="ns-flare-url" name="flare_url" type="url" value="http://127.0.0.1:8191/v1" placeholder="http://127.0.0.1:8191/v1" required>
+                    </label>
+                    <label>默认超时（秒）
+                      <input id="ns-flare-timeout" name="flare_timeout" type="number" min="10" max="180" step="1" value="60" required>
+                    </label>
+                    <label>页面渲染等待（秒）
+                      <input id="ns-flare-wait" name="flare_wait" type="number" min="0" max="30" step="1" value="0" required>
+                    </label>
+                  </div>
+                  <div>
+                    <span class="nodeseek-field-label">默认加载模式</span>
+                    <div class="segmented" role="group" aria-label="FlareSolverr 默认加载模式">
+                      <button id="ns-flare-light" type="button" class="is-active" aria-pressed="true">轻量加载</button>
+                      <button id="ns-flare-full" type="button" aria-pressed="false">完整加载</button>
+                    </div>
+                    <small>轻量加载减少图片、样式与字体下载（disableMedia）；若验证页加载不完整可切换为完整加载。</small>
+                  </div>
+                  <div class="form-actions">
+                    <button id="ns-flare-test" type="button" class="btn-secondary btn-sm">测试 FlareSolverr 连接</button>
+                    <button id="ns-probe-flare" type="button" class="btn-secondary btn-sm">测试访问 NodeSeek</button>
+                  </div>
+                  <p id="ns-flare-health" class="muted" aria-live="polite">点击“测试 FlareSolverr 连接”仅检测服务就绪，不访问 NodeSeek。</p>
+                </div>
+              </div>
+
+              <div class="sub-card form-stack">
+                <div>
+                  <h3>本地 Chromium 浏览器会话参数</h3>
+                  <p class="muted">适用于“在服务器浏览器登录账号”方式：自动等待 Cloudflare 验证跳转，避免页面刚进入校验页就提前失败。</p>
+                </div>
+                <div class="form-grid three-col">
+                  <label>浏览器超时（秒）
+                    <input id="ns-browser-timeout" name="browser_timeout" type="number" min="15" max="180" step="1" value="60" required>
+                  </label>
+                  <label>验证后额外等待（秒）
+                    <input id="ns-browser-wait" name="browser_wait" type="number" min="0" max="30" step="1" value="2" required>
+                  </label>
+                  <label class="check">
+                    <span>轻量加载（屏蔽图片/字体）</span>
+                    <input id="ns-browser-disable-media" name="browser_disable_media" type="checkbox">
+                  </label>
+                </div>
+                <div id="nodeseek-env-status" class="nodeseek-env-pills" aria-live="polite"></div>
+              </div>
+
+              <div class="form-actions">
+                <button type="submit" class="btn-primary">保存请求设置</button>
               </div>
             </form>
           </article>

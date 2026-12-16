@@ -2647,3 +2647,47 @@ select:focus {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---------- NodeSeek Cloudflare Tools ---------- */
+.nodeseek-tool-cloudscraper {
+  border-top: 3px solid var(--emerald);
+}
+
+.nodeseek-tool-flaresolverr {
+  border-top: 3px solid var(--violet);
+}
+
+.nodeseek-field-label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+
+.nodeseek-probe-result {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.nodeseek-probe-result.is-ok {
+  border-color: var(--emerald);
+  color: var(--text-primary);
+}
+
+.nodeseek-probe-result.is-err {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.nodeseek-env-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}

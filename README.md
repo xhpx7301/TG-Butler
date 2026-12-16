@@ -440,11 +440,19 @@ sudo -u tgbutler /opt/tg-butler/.venv/bin/pip install '/opt/tg-butler[nodeseek-b
 
 遇到 Cloudflare 验证或登录失效时，该账号会暂停自动签到。在账号卡片点 **浏览器登录** 重新完成验证，再手动签到确认。若正常使用的服务器浏览器仍被站点拦截，需要由 NodeSeek 放行。
 
-旧账号也可继续使用 **使用已有 Cookie**。从已登录的 NodeSeek 请求标头复制 Cookie，只需包含该站的 `session=…` 或 `token=…`。该方式依赖服务器能够直接访问 NodeSeek。
+旧账号也可继续使用 **使用已有 Cookie**。从已登录的 NodeSeek 请求标头复制 Cookie，只需包含该站的 `session=…` 或 `token=…`。可在账号编辑器和 **Cloudflare 验证与网页请求设置** 中为 Cookie 账号选择：
+
+- **普通 HTTPS 请求**：最轻量，适合服务器可直接访问时使用。
+- **cloudscraper 轻量请求**：内置 `cloudscraper==1.2.71`（`native` 解释器），无需额外浏览器服务，支持连接/读取超时与验证等待参数及首页连通性测试，但无法处理交互式 Turnstile。
+- **FlareSolverr 浏览器请求**：通过独立 FlareSolverr 容器（默认 `http://127.0.0.1:8191/v1`，Docker Compose 自动使用 `http://flaresolverr:8191/v1`）建立临时浏览器会话过盾，支持超时、渲染等待与轻量加载（`disableMedia`），支持本机剩余内存不足 256 MiB 保护及串行并发锁。
+
+原生安装和更新脚本会自动检测并复用 `127.0.0.1:8191` 上的 FlareSolverr 服务；若未安装，则自动部署仅监听本机的 `tg-butler-flaresolverr` 容器（如内存较小或使用远端 FlareSolverr，可在运行安装/更新命令前设置 `TG_BUTLER_INSTALL_FLARESOLVERR=0` 跳过）。
+
+本地 Chromium 浏览器会话也支持配置浏览器超时、Cloudflare 挑战等待和轻量加载，并在网页提供依赖自检与自动签到 Telegram 通知开关。
 
 自动任务由网页后台执行，默认在北京时间 08:00 签到。若后台在预定时间停止，当天重新启动后会尝试补签。每个账号每天自动尝试一次，失败后可手动重试。通过手机或油猴脚本签到后，NodeSeek 返回的当天已签到也算完成。
 
-账号设置与最近一次结果保存在 `data/nodeseek.json`，浏览器会话保存在 `data/nodeseek-browser/`。这两处数据含登录信息，网页备份不包含它们，迁移后需重新添加账号。
+账号设置与最近一次结果保存在 `data/nodeseek.json`，请求与 Cloudflare 设置保存在 `data/nodeseek-settings.json`，浏览器会话保存在 `data/nodeseek-browser/`。这些数据含登录信息，网页备份不包含它们，迁移后需重新添加账号。
 
 ## 数据、通知与运行边界
 

@@ -65,6 +65,62 @@ def test_nodeseek_web_flow_does_not_require_telegram_service(web, monkeypatch):
     assert request.call_args.args[0].mode == "random"
     assert client.post(path + "/delete", json={}, headers=headers).status_code == 200
     assert client.get("/api/nodeseek").json == {"accounts": []}
+
+    settings_resp = client.get("/api/nodeseek/settings")
+    assert settings_resp.status_code == 200
+    assert settings_resp.json["settings"]["mode"] == "requests"
+    assert "environment" in settings_resp.json
+
+    saved_settings = client.post(
+        "/api/nodeseek/settings",
+        json={
+            "mode": "flaresolverr",
+            "notify_on": "failure",
+            "flaresolverr": {
+                "url": "http://127.0.0.1:8191/v1",
+                "timeout_seconds": 60,
+                "wait_seconds": 1,
+                "disable_media": True,
+            },
+            "cloudscraper": {
+                "connect_timeout_seconds": 10,
+                "read_timeout_seconds": 25,
+                "challenge_delay_seconds": 5,
+            },
+            "browser": {
+                "timeout_seconds": 60,
+                "wait_seconds": 2,
+                "disable_media": False,
+            },
+        },
+        headers=headers,
+    )
+    assert saved_settings.status_code == 200
+    assert saved_settings.json["settings"]["mode"] == "flaresolverr"
+
+    monkeypatch.setattr(
+        "tg_butler.web.flaresolverr_health",
+        Mock(return_value={"ok": True, "version": "3.3.21", "message": "ok"}),
+    )
+    flare_test = client.post(
+        "/api/nodeseek/flaresolverr/test",
+        json={"url": "http://127.0.0.1:8191/v1"},
+        headers=headers,
+    )
+    assert flare_test.status_code == 200
+    assert flare_test.json["version"] == "3.3.21"
+
+    monkeypatch.setattr(
+        "tg_butler.web.probe_nodeseek_access",
+        Mock(return_value={"ok": True, "status_code": 200, "message": "访问成功"}),
+    )
+    probe = client.post(
+        "/api/nodeseek/probe",
+        json={"mode": "cloudscraper", "target": "nodeseek"},
+        headers=headers,
+    )
+    assert probe.status_code == 200
+    assert probe.json["ok"] is True
     control.assert_not_called()
 
 

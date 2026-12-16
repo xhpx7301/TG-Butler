@@ -55,6 +55,9 @@ main() {
     fi
     systemctl daemon-reload
     bash "$INSTALL_DIR/deploy/setup-web.sh"
+    # shellcheck source=/dev/null
+    . "$INSTALL_DIR/deploy/install-flaresolverr.sh"
+    deploy_flaresolverr
     systemctl restart tg-butler-web.service
     if [[ "$WAS_ACTIVE" -eq 1 ]]; then
         systemctl reset-failed tg-butler.service
