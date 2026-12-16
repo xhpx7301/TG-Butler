@@ -31,6 +31,7 @@ const VALID_PAGES = new Set([
   "overview",
   "groups",
   "checkins",
+  "nodeseek",
   "summary",
   "media",
   "telegram",
@@ -42,6 +43,7 @@ const PAGE_TITLES = {
   overview: "运行概览",
   groups: "监控群组",
   checkins: "定时签到",
+  nodeseek: "NodeSeek",
   summary: "日报与 AI",
   media: "媒体与 Emby",
   telegram: "Telegram 账号",
@@ -53,6 +55,7 @@ const PAGE_SUMMARIES = {
   overview: "服务状态、配置就绪度与最近执行记录",
   groups: "在工作台内直接选取群组、群成员或解析 @用户名",
   checkins: "管理每日定时签到命令、时间与回复确认",
+  nodeseek: "管理论坛账号、每日签到时间和签到结果",
   summary: "配置每日群聊摘要、AI 模型缓存与测试发送",
   media: "管理 TG 视频自动下载、专属媒体机器人与 Emby 暂存目录",
   telegram: "管理多账号 Telethon 会话、应用凭据与历史消息导入",
@@ -715,6 +718,7 @@ setMenuOpen(false, false);
 function showLogin() {
   setMenuOpen(false, false);
   closeModal(null);
+  closeNodeSeekEditor();
   $("dirty-bar").hidden = true;
   $("login").hidden = false;
   $("dashboard").hidden = true;
@@ -767,6 +771,11 @@ function navigate(page, { pushHash = true } = {}) {
   }
   if (page === "lookup" && state) {
     restoreLookupForSelectedAccount();
+  }
+  if (page === "nodeseek" && state) {
+    loadNodeSeek().catch((error) => toast(error.message, "error"));
+  } else {
+    closeNodeSeekEditor();
   }
   if (page === "media" && state) {
     loadDriveRules().catch(() => {});
@@ -3505,6 +3514,97 @@ function resetCheckinsDraftFromState() {
   renderCheckinsWorkbench();
 }
 
+function closeNodeSeekEditor() {
+  $("nodeseek-form").reset();
+  $("nodeseek-editor").hidden = true;
+}
+
+function editNodeSeekAccount(account) {
+  const form = $("nodeseek-form");
+  form.reset();
+  form.dataset.accountId = account?.id || "";
+  if (account) fill("nodeseek-form", account);
+  form.elements.cookie.required = !account;
+  form.elements.cookie.placeholder = account ? "已保存，会话更新时重新填写" : "session=… 或 token=…";
+  $("nodeseek-editor-title").textContent = account ? "编辑 NodeSeek 账号" : "添加 NodeSeek 账号";
+  $("nodeseek-editor").hidden = false;
+  form.elements.name.focus();
+}
+
+async function loadNodeSeek() {
+  const { accounts } = await api("nodeseek");
+  const list = $("nodeseek-accounts");
+  const statusMeta = {
+    pending: ["结果未确认", "warn"],
+    success: ["签到成功", "ok"],
+    already: ["已签到", "ok"],
+    error: ["签到失败", "err"],
+  };
+  const stamp = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    dateStyle: "short",
+    timeStyle: "short",
+  });
+  if (!accounts.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state span-2";
+    empty.textContent = "还没有 NodeSeek 账号。";
+    list.replaceChildren(empty);
+    return;
+  }
+  list.replaceChildren(...accounts.map((account) => {
+    const card = $("nodeseek-account-template").content.cloneNode(true);
+    const find = (key) => card.querySelector("[data-nodeseek-" + key + "]");
+    const mode = account.mode === "random" ? "随机鸡腿" : "固定 5 个鸡腿";
+    find("name").textContent = account.name;
+    find("plan").textContent = account.enabled
+      ? `每天 ${account.at} · ${mode}`
+      : `自动签到已关闭 · ${mode}`;
+    const [label, tone] = statusMeta[account.last?.status] || ["尚未签到", "neutral"];
+    find("status").className = "badge-chip " + tone;
+    find("status").textContent = label;
+    if (account.last) {
+      const date = stamp.format(new Date(account.last.attempted_at));
+      find("detail").textContent = `${date} · ${account.last.message}`;
+    }
+
+    const path = "nodeseek/accounts/" + account.id;
+    const run = find("run");
+    run.addEventListener("click", () => withLoading(run, async () => {
+      const result = await api(path + "/run", {});
+      await loadNodeSeek();
+      toast(result.message, result.status === "error" ? "error" : "success");
+    }));
+    find("edit").addEventListener("click", () => editNodeSeekAccount(account));
+    const remove = find("remove");
+    remove.addEventListener("click", () => withLoading(remove, async () => {
+      if (!await modalConfirm("移除 NodeSeek 账号", `移除「${account.name}」及服务器上保存的 Cookie？`, {
+        confirmText: "移除账号",
+        danger: true,
+      })) return;
+      const result = await api(path + "/delete", {});
+      if ($("nodeseek-form").dataset.accountId === account.id) closeNodeSeekEditor();
+      await loadNodeSeek();
+      toast(result.message, "success");
+    }));
+    return card;
+  }));
+}
+
+bindButton("nodeseek-add", () => editNodeSeekAccount(null));
+bindButton("nodeseek-refresh", loadNodeSeek);
+bindButton("nodeseek-cancel", closeNodeSeekEditor);
+bindForm("nodeseek-form", async (values, form) => {
+  const id = form.dataset.accountId;
+  const result = await api(id ? "nodeseek/accounts/" + id : "nodeseek/accounts", {
+    ...values,
+    enabled: form.elements.enabled.checked,
+  });
+  closeNodeSeekEditor();
+  await loadNodeSeek();
+  toast(result.message, "success");
+});
+
 async function load({ preserveDirty = false } = {}) {
   state = await api("state");
   lastSyncAt = Date.now();
@@ -3637,6 +3737,7 @@ async function load({ preserveDirty = false } = {}) {
   if (currentPage === "media") {
     await Promise.all([loadDriveRules().catch(() => {}), loadMediaLogs().catch(() => {})]);
   }
+  if (currentPage === "nodeseek") await loadNodeSeek();
 }
 
 async function saveConfig(change, { clearDirtyPage = null } = {}) {

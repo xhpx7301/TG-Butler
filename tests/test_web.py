@@ -38,6 +38,36 @@ def authenticate(client):
     return {"X-CSRF-Token": response.get_json()["csrf"]}
 
 
+def test_nodeseek_web_flow_does_not_require_telegram_service(web, monkeypatch):
+    app, _, control = web
+    client = app.test_client()
+    request = Mock(return_value=("success", "签到成功，获得 5 个鸡腿。"))
+    monkeypatch.setattr("tg_butler.nodeseek.submit_attendance", request)
+    assert 'data-page="nodeseek"' in client.get("/").get_data(as_text=True)
+    assert client.get("/api/nodeseek").status_code == 401
+    url = "/api/nodeseek/accounts"
+    assert client.post(url, json={}).status_code == 403
+    headers = authenticate(client)
+
+    data = {"name": "主账号", "cookie": "session=test-private-session", "enabled": False}
+    assert client.post(url, json=data, headers=headers).status_code == 200
+    response = client.get("/api/nodeseek")
+    assert "test-private-session" not in response.get_data(as_text=True)
+    account = response.json["accounts"][0]
+    assert account["enabled"] is False
+    assert app.extensions["web_scheduler"].get_job("nodeseek-attendance") is not None
+
+    path = f"{url}/{account['id']}"
+    edited = client.post(path, json={"name": "备用账号", "mode": "random"}, headers=headers)
+    assert edited.status_code == 200
+    assert client.post(path + "/run", json={}, headers=headers).json["status"] == "success"
+    assert request.call_args.args[0].cookie.get_secret_value() == "session=test-private-session"
+    assert request.call_args.args[0].mode == "random"
+    assert client.post(path + "/delete", json={}, headers=headers).status_code == 200
+    assert client.get("/api/nodeseek").json == {"accounts": []}
+    control.assert_not_called()
+
+
 def test_all_private_data_requires_admin_and_writes_require_csrf(web):
     app, _, control = web
     client = app.test_client()
@@ -116,7 +146,7 @@ def test_backup_api_create_download_schedule_and_import(web):
     assert response.status_code == 200
     assert response.json["schedule"] == {"enabled": True, "at": "04:25"}
     assert response.json["next"]
-    assert app.extensions["backup_scheduler"].get_job("daily-backup") is not None
+    assert app.extensions["web_scheduler"].get_job("daily-backup") is not None
     response = client.get("/api/backups", headers=headers)
     assert response.json["schedule"] == {"enabled": True, "at": "04:25"}
 
@@ -132,7 +162,7 @@ def test_backup_api_create_download_schedule_and_import(web):
     assert response.status_code == 200, response.get_json()
     assert "groups" in config.read_text(encoding="utf-8")
     assert (config.parent / "data" / "web.sqlite3").read_bytes() == before
-    assert app.extensions["backup_scheduler"].get_job("daily-backup") is not None
+    assert app.extensions["web_scheduler"].get_job("daily-backup") is not None
 
 
 def test_secret_values_not_returned_to_browser(web):

@@ -8,7 +8,7 @@ import secrets
 import subprocess
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from functools import wraps
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -26,6 +26,7 @@ from tg_butler.admin import AdminStore, web_options
 from tg_butler.config import NotificationCredentials, Settings, load_settings
 from tg_butler.media_log import read_media_log_lines, read_media_runtime
 from tg_butler.menu import configuration_lock, save_credentials, save_settings
+from tg_butler.nodeseek import AccountSettings, NodeSeekAccounts
 from tg_butler.store import Store
 from tg_butler.summary import check_connection, list_models, send_test_daily
 from tg_butler.web_telegram import TelegramGateway
@@ -150,12 +151,22 @@ def create_app(config: Path, *, control=system_control) -> Flask:
 
     from tg_butler.backup import backup_dir, create_backup, prune_backups, read_schedule
 
-    backup_scheduler = BackgroundScheduler(timezone="UTC")
-    app.extensions["backup_scheduler"] = backup_scheduler
+    web_scheduler = BackgroundScheduler(timezone="UTC")
+    app.extensions["web_scheduler"] = web_scheduler
+    nodeseek = NodeSeekAccounts(root / "data")
+    web_scheduler.add_job(
+        nodeseek.run_due,
+        "interval",
+        minutes=1,
+        next_run_time=datetime.now(UTC),
+        id="nodeseek-attendance",
+        coalesce=True,
+        max_instances=1,
+    )
 
     def configure_backup_job(schedule: dict) -> None:
         if schedule["enabled"]:
-            backup_scheduler.add_job(
+            web_scheduler.add_job(
                 create_backup,
                 CronTrigger(
                     hour=int(schedule["at"][:2]),
@@ -169,8 +180,8 @@ def create_app(config: Path, *, control=system_control) -> Flask:
                 max_instances=1,
                 misfire_grace_time=86400,
             )
-        elif backup_scheduler.get_job("daily-backup"):
-            backup_scheduler.remove_job("daily-backup")
+        elif web_scheduler.get_job("daily-backup"):
+            web_scheduler.remove_job("daily-backup")
 
     initial_schedule = read_schedule(root)
     if config.is_file():
@@ -430,6 +441,30 @@ def create_app(config: Path, *, control=system_control) -> Flask:
         if action not in {"start", "stop", "restart", "logs"}:
             raise ValueError("无效服务操作")
         return jsonify(message=control(action) or "服务操作已提交，请查看服务状态与日志。")
+
+    @app.get("/api/nodeseek")
+    @protected
+    def nodeseek_accounts():
+        return jsonify(accounts=nodeseek.list())
+
+    @app.post("/api/nodeseek/accounts", defaults={"account_id": None})
+    @app.post("/api/nodeseek/accounts/<account_id>")
+    @protected
+    def save_nodeseek_account(account_id):
+        nodeseek.save(AccountSettings.model_validate(request.get_json()), account_id)
+        return jsonify(message="NodeSeek 账号设置已保存。")
+
+    @app.post("/api/nodeseek/accounts/<account_id>/delete")
+    @protected
+    def delete_nodeseek_account(account_id):
+        nodeseek.remove(account_id)
+        return jsonify(message="NodeSeek 账号已移除。")
+
+    @app.post("/api/nodeseek/accounts/<account_id>/run")
+    @protected
+    def run_nodeseek_account(account_id):
+        result = nodeseek.run(account_id)
+        return jsonify(result.model_dump(mode="json"))
 
     @app.get("/api/media/logs")
     @protected
@@ -871,7 +906,7 @@ def main():
     args = parser.parse_args()
     options = web_options(args.config.resolve().parent)
     app = create_app(args.config)
-    app.extensions["backup_scheduler"].start()
+    app.extensions["web_scheduler"].start()
     serve(
         app,
         host=options["host"],

@@ -93,6 +93,10 @@
             <span>定时签到</span>
             <span class="nav-badge" id="nav-count-checkins">0</span>
           </button>
+          <button type="button" data-page="nodeseek" class="nav-item">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m9 15 2-2 4 2V9l-4 2-2-2z"/></svg>
+            <span>NodeSeek</span>
+          </button>
           <button type="button" data-page="summary" class="nav-item">
             <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
             <span>日报与 AI</span>
@@ -353,6 +357,73 @@
               </div>
             </div>
           </div>
+        </section>
+
+        <section data-section="nodeseek" class="page-section" hidden>
+          <article class="card">
+            <div class="panel-head">
+              <div>
+                <h2>每日签到账号</h2>
+                <p class="muted">按北京时间调度。网页后台运行时，无需打开此页面。</p>
+              </div>
+              <div class="panel-controls">
+                <button id="nodeseek-add" type="button" class="btn-primary btn-sm">添加账号</button>
+                <button id="nodeseek-refresh" type="button" class="btn-secondary btn-sm">刷新结果</button>
+              </div>
+            </div>
+            <div id="nodeseek-accounts" class="form-grid" aria-live="polite"></div>
+            <template id="nodeseek-account-template">
+              <article class="sub-card form-stack">
+                <div>
+                  <h3 data-nodeseek-name></h3>
+                  <p class="muted" data-nodeseek-plan></p>
+                </div>
+                <div>
+                  <span class="badge-chip neutral" data-nodeseek-status></span>
+                  <p class="muted" data-nodeseek-detail></p>
+                </div>
+                <div class="form-actions">
+                  <button type="button" class="btn-primary btn-sm" data-nodeseek-run>立即签到</button>
+                  <button type="button" class="btn-secondary btn-sm" data-nodeseek-edit>设置</button>
+                  <button type="button" class="btn-danger-soft btn-sm" data-nodeseek-remove>移除</button>
+                </div>
+              </article>
+            </template>
+          </article>
+
+          <article id="nodeseek-editor" class="card" hidden>
+            <div class="panel-head">
+              <h2 id="nodeseek-editor-title">添加账号</h2>
+            </div>
+            <form id="nodeseek-form" class="form-stack">
+              <div class="form-grid">
+                <label>账号备注
+                  <input name="name" maxlength="64" placeholder="例如 主账号" required>
+                </label>
+                <label>签到时间（北京时间）
+                  <input name="at" type="time" value="08:00" required>
+                </label>
+                <label>签到方式
+                  <select name="mode">
+                    <option value="fixed">固定 5 个鸡腿</option>
+                    <option value="random">随机鸡腿</option>
+                  </select>
+                </label>
+                <label class="check">
+                  <span>启用每日自动签到</span>
+                  <input name="enabled" type="checkbox" checked>
+                </label>
+                <label class="span-2">NodeSeek 登录 Cookie
+                  <input name="cookie" type="password" maxlength="8192" autocomplete="new-password">
+                  <small>在已登录的浏览器里，从 NodeSeek 请求的 Request Headers 复制 Cookie。为两个账号分别复制。</small>
+                </label>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn-primary">保存账号</button>
+                <button id="nodeseek-cancel" type="button" class="btn-secondary">取消</button>
+              </div>
+            </form>
+          </article>
         </section>
 
         <!-- SUMMARY & AI -->
